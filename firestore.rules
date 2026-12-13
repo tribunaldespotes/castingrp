@@ -4,7 +4,7 @@ service cloud.firestore {
 
     // ---- Qui est admin : l'UID du créateur du site ----
     function isAdmin() {
-      return request.auth != null && request.auth.uid in ['REMPLACE_PAR_TON_UID'];
+      return request.auth != null && request.auth.uid in ['Y9Sh0XYGxHZyDcBuQ3cSgnYUsOB2'];
     }
 
     function signedIn() { return request.auth != null; }

@@ -5,7 +5,7 @@ import {getFirestore,collection,doc,onSnapshot,query,where,getDoc,setDoc,updateD
 /* ---------- config ---------- */
 const firebaseConfig={apiKey:'AIzaSyAlx-0Q4LiQJjFN1qca3AaydOQ82-NJLzY',authDomain:'casting-rp.firebaseapp.com',projectId:'casting-rp',storageBucket:'casting-rp.firebasestorage.app',messagingSenderId:'746817694649',appId:'1:746817694649:web:a8186578b96a98b2562468'};
 /* UID du créateur du site : seul compte administrateur (à remplir après son inscription) */
-const ADMINS=[];
+const ADMINS=['Y9Sh0XYGxHZyDcBuQ3cSgnYUsOB2'];
 const app=initializeApp(firebaseConfig);
 const auth=getAuth(app);auth.languageCode='fr';
 const db=getFirestore(app);
