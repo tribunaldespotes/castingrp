@@ -1,0 +1,137 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---- Qui est admin : l'UID du créateur du site ----
+    function isAdmin() {
+      return request.auth != null && request.auth.uid in ['REMPLACE_PAR_TON_UID'];
+    }
+
+    function signedIn() { return request.auth != null; }
+    function myProfile() { return get(/databases/$(database)/documents/users/$(request.auth.uid)); }
+    function notBanned() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && myProfile().data.banned != true;
+    }
+    function nowOk(t) {
+      return t is number
+        && t > request.time.toMillis() - 3600000
+        && t < request.time.toMillis() + 3600000;
+    }
+    function str(v, max) { return v is string && v.size() <= max; }
+
+    // ---- Réglages du site (bandeau) ----
+    match /site/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // ---- Pseudos réservés (un pseudo = un compte) ----
+    match /pseudos/{p} {
+      allow read: if true;
+      allow create: if signedIn()
+        && p == p.lower()
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid;
+      allow delete: if signedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+    }
+
+    // ---- Profils publics ----
+    function profileOk(d) {
+      return d.keys().hasOnly(['pseudo','pseudoLower','discord','bio','roles','srv','joueur','staff','stream','certif','certifAt','featured','banned','at'])
+        && str(d.pseudo, 24) && d.pseudo.size() >= 3
+        && d.pseudoLower == d.pseudo.lower()
+        && getAfter(/databases/$(database)/documents/pseudos/$(d.pseudoLower)).data.uid == request.auth.uid
+        && str(d.discord, 60) && str(d.bio, 300)
+        && d.roles is list && d.roles.size() >= 1 && d.roles.size() <= 4;
+    }
+
+    match /users/{uid} {
+      allow read: if true;
+
+      allow create: if signedIn() && request.auth.uid == uid
+        && profileOk(request.resource.data)
+        && request.resource.data.certif == 'non'
+        && request.resource.data.featured == false
+        && request.resource.data.banned == false
+        && nowOk(request.resource.data.at);
+
+      allow update: if isAdmin()
+        || (signedIn() && request.auth.uid == uid
+            && resource.data.banned != true
+            && profileOk(request.resource.data)
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['featured','banned','at'])
+            && (request.resource.data.certif == resource.data.certif
+                || (resource.data.certif == 'non'
+                    && request.resource.data.certif == 'attente'
+                    && request.auth.token.email_verified == true)));
+
+      allow delete: if signedIn() && (request.auth.uid == uid || isAdmin());
+    }
+
+    // ---- Annonces de recrutement (comptes Serveur uniquement) ----
+    match /annonces/{id} {
+      allow read: if true;
+      allow create: if signedIn() && notBanned()
+        && 'serveur' in myProfile().data.roles
+        && request.resource.data.keys().hasOnly(['by','cherche','titre','texte','postes','at','featured'])
+        && request.resource.data.by == request.auth.uid
+        && request.resource.data.cherche in ['joueurs','staff','streamers']
+        && str(request.resource.data.titre, 80) && request.resource.data.titre.size() >= 8
+        && str(request.resource.data.texte, 500)
+        && request.resource.data.postes is list && request.resource.data.postes.size() <= 10
+        && request.resource.data.featured == false
+        && nowOk(request.resource.data.at);
+      allow update: if isAdmin();
+      allow delete: if signedIn() && (resource.data.by == request.auth.uid || isAdmin());
+    }
+
+    // ---- Messagerie privée ----
+    match /messages/{id} {
+      allow read: if signedIn()
+        && (request.auth.uid in resource.data.participants
+            || (isAdmin() && 'equipe' in resource.data.participants));
+
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['from','to','participants','text','at','lu'])
+        && str(request.resource.data.text, 600) && request.resource.data.text.size() > 0
+        && request.resource.data.lu == false
+        && nowOk(request.resource.data.at)
+        && request.resource.data.participants == [request.resource.data.from, request.resource.data.to]
+        && ((request.resource.data.from == request.auth.uid
+              && request.resource.data.to != request.auth.uid
+              && notBanned())
+            || (isAdmin() && request.resource.data.from == 'equipe'));
+
+      allow update: if signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lu'])
+        && (request.auth.uid == resource.data.to
+            || (isAdmin() && resource.data.to == 'equipe'));
+
+      allow delete: if isAdmin();
+    }
+
+    // ---- Signalements (lus seulement par l'admin) ----
+    match /reports/{id} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['by','kind','target','reason','note','at','done'])
+        && request.resource.data.by == request.auth.uid
+        && request.resource.data.kind in ['user','annonce']
+        && str(request.resource.data.target, 128)
+        && str(request.resource.data.reason, 60)
+        && str(request.resource.data.note, 300)
+        && request.resource.data.done == false
+        && nowOk(request.resource.data.at);
+      allow read, update, delete: if isAdmin();
+    }
+
+    // ---- Données privées de chaque membre (favoris) ----
+    match /priv/{uid} {
+      allow read, delete: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['favs'])
+        && request.resource.data.favs is list
+        && request.resource.data.favs.size() <= 200;
+    }
+  }
+}

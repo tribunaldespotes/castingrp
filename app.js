@@ -1,0 +1,537 @@
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+import {getAuth,onAuthStateChanged,createUserWithEmailAndPassword,signInWithEmailAndPassword,signOut,sendEmailVerification,sendPasswordResetEmail,updatePassword,reauthenticateWithCredential,EmailAuthProvider,deleteUser} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import {getFirestore,collection,doc,onSnapshot,query,where,getDoc,setDoc,updateDoc,deleteDoc,writeBatch} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+
+/* ---------- config ---------- */
+const firebaseConfig={apiKey:'AIzaSyAlx-0Q4LiQJjFN1qca3AaydOQ82-NJLzY',authDomain:'casting-rp.firebaseapp.com',projectId:'casting-rp',storageBucket:'casting-rp.firebasestorage.app',messagingSenderId:'746817694649',appId:'1:746817694649:web:a8186578b96a98b2562468'};
+/* UID du créateur du site : seul compte administrateur (à remplir après son inscription) */
+const ADMINS=[];
+const app=initializeApp(firebaseConfig);
+const auth=getAuth(app);auth.languageCode='fr';
+const db=getFirestore(app);
+
+/* ---------- helpers ---------- */
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const DAY=864e5;
+const ymd=t=>{const x=new Date(t);return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0')};
+const MOIS=['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'];
+const fdate=s=>{if(!s)return'';const [y,m,d]=s.split('-').map(Number);return d+' '+MOIS[m-1]+(y!==new Date().getFullYear()?' '+y:'')};
+const daysTo=s=>{if(!s)return null;const [y,m,d]=s.split('-').map(Number);const b=new Date();b.setHours(0,0,0,0);return Math.round((new Date(y,m-1,d)-b)/DAY)};
+const opens=s=>{const n=daysTo(s);if(n==null||n<0)return'';return n===0?'Ouvre aujourd’hui':n===1?'Ouvre demain':'Ouvre dans '+n+' j'};
+const ago=t=>{const m=Math.round((Date.now()-(t||0))/6e4);if(m<1)return'à l’instant';if(m<60)return'il y a '+m+' min';const h=Math.round(m/60);if(h<24)return'il y a '+h+' h';const d=Math.round(h/24);return d<2?'hier':'il y a '+d+' j'};
+const pl=(n,s,p)=>n+' '+(n>1?p:s);
+const ROLE={serveur:'Serveur',joueur:'Joueur',staff:'Staff',streamer:'Streamer'};
+const RC={serveur:'sv',joueur:'jo',staff:'st',streamer:'sm'};
+const RI={serveur:'srv',joueur:'jo',staff:'st',streamer:'sm'};
+const RDESC={serveur:'Je recrute pour mon serveur',joueur:'Je cherche un serveur ou un groupe',staff:'Je veux rejoindre une équipe',streamer:'Je streame du RP'};
+const TAGS=['Whitelist','Semi-whitelist','Sérieux','Fun','Légal','Illégal','Débutants acceptés','18+'];
+const POSTES=['Modérateur','Support','Développeur','Mapping / MLO','Admin','Community manager'];
+const PJ=['Légal','Illégal','Débutants acceptés','Expérimentés','Groupes et gangs'];
+const DISPO=['Journée','Soir','Nuit','Week-end'];
+const STYLE={legal:'Légal',illegal:'Illégal',both:'Les deux'};
+const EXP=['Débutant','Moins d’un an','1 à 3 ans','Plus de 3 ans'];
+const PLAT=['Twitch','Kick','TikTok','YouTube'];
+const STATUT={collab:'Ouvert aux collabs',cherche:'Cherche un serveur',partenaire:'En partenariat',indispo:'Pas dispo'};
+const CHERCHE={joueurs:'Joueurs',staff:'Staff',streamers:'Streamers'};
+const C2R={joueurs:'joueur',staff:'staff',streamers:'streamer'};
+const REASONS=['Arnaque ou faux serveur','Usurpation d’identité','Contenu choquant','Spam ou pub sauvage','Autre'];
+const COLS=['#c2410c','#be185d','#0f766e','#5b2153','#8a5a00','#0b6e4f','#1d4ed8','#b42318'];
+const col=id=>{let h=7;for(const c of String(id))h=(h*31+c.charCodeAt(0))>>>0;return COLS[h%COLS.length]};
+const ini=p=>((p||'').split(/[\s._-]+/).filter(Boolean).slice(0,2).map(w=>[...w][0]).join('')||'?').toUpperCase();
+const I={srv:'<rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h6M11 16.5h6"/>',jo:'<path d="M7 8h10a4 4 0 0 1 3.9 4.9l-.8 3.5a2.3 2.3 0 0 1-4 .9L14.5 16h-5l-1.6 1.3a2.3 2.3 0 0 1-4-.9l-.8-3.5A4 4 0 0 1 7 8z"/><path d="M8 11v3M6.5 12.5h3M15.5 12h.01M17.5 13.5h.01"/>',st:'<path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',sm:'<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/>',home:'<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>',ann:'<path d="M4 10v4h3l7 4V6L7 10z"/><path d="M18 9a4 4 0 0 1 0 6"/>',users:'<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/>',msg:'<path d="M4 5h16v11H9l-5 4z"/>',crown:'<path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z"/>',heart:'<path d="M12 20s-7.5-4.6-7.5-10A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 7.5 3c0 5.4-7.5 10-7.5 10z"/>',flag:'<path d="M5 21V4h12l-2 4 2 4H5"/>',star:'<path d="M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8 6.6 19.7l1.1-6.1L3.2 9.4l6.1-.8z"/>',book:'<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M8 7h7"/>',target:'<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".8"/>',arrow:'<path d="M5 12h14M13 6l6 6-6 6"/>',lock:'<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',chevL:'<path d="M15 5l-7 7 7 7"/>',chevR:'<path d="M9 5l7 7-7 7"/>',bell:'<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/>',check:'<path d="M5 12.5l4.5 4.5L19 7.5"/>',eye:'<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',eyeOff:'<path d="M3 3l18 18"/><path d="M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6C3.8 8.4 2 12 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',mail:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',copy:'<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>'};
+const ic=(k,cls='')=>`<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[k]}</svg>`;
+const SEAL='<svg viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M10 .8l2.3 1.7 2.9-.1.9 2.7 2.3 1.7-.9 2.7.9 2.7-2.3 1.7-.9 2.7-2.9-.1L10 19.2l-2.3-1.7-2.9.1-.9-2.7-2.3-1.7.9-2.7-.9-2.7 2.3-1.7.9-2.7 2.9.1z"/><path d="M6.4 10.3l2.4 2.4 4.8-4.9" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const CHECK='<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="currentColor" opacity=".16"/><path d="M5.8 10.4l2.8 2.8 5.6-5.8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const DOT='<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 2.4"/></svg>';
+const MINI=(()=>{let s=99,x=0,r='';const rnd=()=>(s=s*16807%2147483647)/2147483647;while(x<330){const w=10+rnd()*16,h=8+rnd()*26;r+=`<rect x="${x.toFixed(1)}" y="${(40-h).toFixed(1)}" width="${(w-1.5).toFixed(1)}" height="${h.toFixed(1)}"/>`;x+=w}return`<svg class="mini" viewBox="0 0 320 40" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><g fill="rgba(20,6,16,.32)">${r}</g></svg>`})();
+
+/* ---------- state ---------- */
+const EQUIPE={id:'equipe',pseudo:'Équipe Casting RP',roles:[],system:true,certif:'oui'};
+const S={users:[],annonces:[],messages:[],team:[],reports:[],favs:[],site:{banner:'',bannerOn:false},me:null,ready:{users:false,annonces:false,auth:false},loadErr:''};
+let AUTH=null,OWNER=false;
+const byId=id=>id==='equipe'?EQUIPE:S.users.find(u=>u.id===id);
+const me=()=>S.me?byId(S.me)||null:null;
+const has=(u,r)=>(u.roles||[]).includes(r);
+const pub=u=>!!u&&!u.system&&(!u.banned||OWNER);
+const isLive=u=>!!(u.stream?.live&&Date.now()-(u.stream.liveAt||0)<6*36e5);
+const annOk=a=>pub(byId(a.by));
+const F={};const resetF=()=>Object.assign(F,{q:'',cherche:'tous',tags:[],certif:false,style:'tous',poste:'tous',statut:'tous',plat:'tous'});resetF();
+const Q={niveau:'',style:'',wl:'',stream:''};
+const T={thread:null,auth:'new',adm:'apercu',admq:'',tthread:null};
+const R={route:'accueil',param:''};
+const ROUTES=['accueil','annonces','serveurs','joueurs','staff','streamers','trouver','guide','inscription','moi','publier','messages','admin','legal'];
+let last='',dirty=false,pending=false;
+const go=h=>{if(location.hash==='#'+h)render();else location.hash=h};
+const newId=c=>doc(collection(db,c));
+const safeUrl=u=>/^https:\/\/[^\s"<>]+$/i.test(u||'')?u:'';
+const unread=()=>S.me?S.messages.filter(m=>m.to===S.me&&!m.lu).length:0;
+const teamUnread=()=>S.team.filter(m=>m.to==='equipe'&&!m.lu).length;
+const favd=id=>S.favs.includes(id);
+const pwScore=p=>{let s=0;if(p.length>=8)s++;if(p.length>=12)s++;if(/\d/.test(p))s++;if(/[A-Z]/.test(p)&&/[a-z]/.test(p))s++;if(/[^A-Za-z0-9]/.test(p))s++;return Math.min(4,s)};
+const PWL=['Trop faible','Trop faible','Moyen','Bon','Très solide'],PWC=['#e5484d','#e5484d','#f5a524','#30a46c','#0f7a47'],PWH='8 caractères minimum, avec un chiffre et une majuscule c’est mieux.';
+const checkMail=m=>/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(m)?'':'Ton e-mail n’a pas l’air valide.';
+const checkPw=(a,b)=>a.length<8?'Ton mot de passe doit faire au moins 8 caractères.':a!==b?'Les deux mots de passe ne sont pas identiques.':pwScore(a)<2?'Mot de passe trop simple : ajoute un chiffre ou une majuscule.':'';
+const pwField=(id,label,ac,meter)=>`<div class="field"><label for="${id}">${label}</label><div class="pw"><input id="${id}" name="${id}" type="password" autocomplete="${ac}" maxlength="64"><button type="button" class="eye" data-act="eye" data-for="${id}" aria-label="Afficher le mot de passe">${ic('eye')}</button></div>${meter?`<div class="pwm" id="${id}-m"><div class="meter"><i style="width:0"></i></div><span class="small">${PWH}</span></div>`:''}</div>`;
+const ERR={'auth/email-already-in-use':'Cet e-mail est déjà utilisé.','auth/invalid-email':'Ton e-mail n’a pas l’air valide.','auth/weak-password':'Mot de passe trop faible.','auth/invalid-credential':'E-mail ou mot de passe incorrect.','auth/wrong-password':'Mot de passe incorrect.','auth/user-not-found':'E-mail ou mot de passe incorrect.','auth/invalid-login-credentials':'E-mail ou mot de passe incorrect.','auth/too-many-requests':'Trop d’essais. Attends un peu avant de réessayer.','auth/network-request-failed':'Pas de connexion internet.','auth/requires-recent-login':'Reconnecte-toi puis recommence.','permission-denied':'Action refusée.','unavailable':'Connexion impossible pour le moment, réessaie.'};
+const errMsg=e=>ERR[e?.code]||'Oups, ça n’a pas marché. Réessaie.';
+
+function parse(){const h=decodeURIComponent(location.hash.slice(1));let m;
+ if((m=h.match(/^profil-([\w-]+)$/))){R.route='profil';R.param=m[1]}
+ else if((m=h.match(/^inscription-(serveur|joueur|staff|streamer)$/))){R.route='inscription';R.param=m[1]}
+ else if((m=h.match(/^annonces-(joueurs|staff|streamers)$/))){R.route='annonces';R.param=m[1]}
+ else{R.route=ROUTES.includes(h)?h:'accueil';R.param=''}}
+
+const avatar=(u,sz='')=>`<span class="av ${has(u,'serveur')?'sq':'rd'} ${sz}" style="background:${col(u.id)}" aria-hidden="true">${esc(ini(u.pseudo))}${isLive(u)?'<i class="lv"></i>':''}</span>`;
+const cert=u=>u.certif==='oui'?`<span class="cert" title="Vérifié par le créateur du site">${SEAL}Certifié</span>`:'';
+const typeL=(r,solid=1,label)=>`<span class="type r-${RC[r]}${solid?' solid':''}">${ic(RI[r])}${label||ROLE[r]}</span>`;
+const chip=(name,val,label=val,checked=false,type='checkbox')=>`<label class="chip"><input type="${type}" name="${name}" value="${esc(val)}"${checked?' checked':''}><span>${esc(label)}</span></label>`;
+const tags=a=>a&&a.length?`<div class="tags">${a.map(t=>`<span class="tag">${esc(t)}</span>`).join('')}</div>`:'';
+const favB=id=>`<button type="button" class="icb${favd(id)?' on':''}" data-act="fav" data-id="${esc(id)}" aria-label="${favd(id)?'Retirer des favoris':'Ajouter aux favoris'}" aria-pressed="${favd(id)}">${ic('heart')}</button>`;
+const recrute=s=>[...new Set(S.annonces.filter(a=>a.by===s.id).map(a=>a.cherche))];
+const roleList=u=>(u.roles||[]).map(x=>ROLE[x]).join(', ');
+
+/* ---------- top bar ---------- */
+function renderTop(){
+ const cur=R.route==='profil'?'':R.route;
+ const tabs=[['accueil','Accueil'],['annonces','Annonces'],['serveurs','Serveurs'],['joueurs','Joueurs'],['staff','Staff'],['streamers','Streamers'],['guide','Guide']];
+ $('#nav').innerHTML=tabs.map(([k,l])=>`<a href="#${k}" class="${cur===k?'on':''}"${cur===k?' aria-current="page"':''}>${l}</a>`).join('');
+ const u=me(),n=unread(),tn=OWNER?teamUnread()+S.reports.filter(r=>!r.done).length+S.users.filter(x=>x.certif==='attente').length:0;
+ const adm=OWNER?`<a class="ibtn adm" href="#admin" aria-label="Administration" title="Administration">${ic('crown')}${tn?`<span class="badge">${tn}</span>`:''}</a>`:'';
+ const meIc=u?avatar(u,'s'):`<span class="av rd s" style="background:#6d5562" aria-hidden="true">?</span>`;
+ $('#right').innerHTML=adm+(AUTH?`<a class="ibtn hide-s" href="#messages" aria-label="Messages${n?', '+n+' non lus':''}">${ic('msg')}${n?`<span class="badge">${n}</span>`:''}</a><a href="#moi" aria-label="Mon profil" style="text-decoration:none">${meIc}</a>`:`<a class="btn sm hide-s" href="#inscription" data-act="auth" data-v="login" data-go="1">Connexion</a><a class="btn pri sm" href="#inscription" data-act="auth" data-v="new" data-go="1">S’inscrire</a>`);
+ const tal=['joueurs','staff','streamers'].includes(cur);
+ const tb=[['accueil','home','Accueil',cur==='accueil'],['annonces','ann','Annonces',cur==='annonces'],['serveurs','srv','Serveurs',cur==='serveurs'],['joueurs','users','Talents',tal],[AUTH?'messages':'inscription','msg','Messages',cur==='messages']];
+ $('#tabbar').innerHTML=tb.map(([h,i,l,on])=>`<a href="#${h}" class="${on?'on':''}"${on?' aria-current="page"':''}>${ic(i)}${l}${i==='msg'&&n?`<span class="badge">${n}</span>`:''}</a>`).join('');
+ $('#banner').innerHTML=(S.loadErr?`<div class="sitebanner err"><div class="wrap">${ic('bell')}<span>${esc(S.loadErr)}</span></div></div>`:'')+(S.site.bannerOn&&S.site.banner?`<div class="sitebanner"><div class="wrap">${ic('bell')}<span>${esc(S.site.banner)}</span></div></div>`:'');
+}
+
+function scene(){let s=1234567;const rnd=()=>(s=s*16807%2147483647)/2147483647;let city='',win='';
+ for(let x=0;x<1200;){const w=24+rnd()*36,mid=Math.abs(x-650)<260,h=(mid?62:26)+rnd()*(mid?108:58),top=196-h;
+  city+=`<rect x="${x.toFixed(0)}" y="${top.toFixed(0)}" width="${(w-3).toFixed(0)}" height="${(h+8).toFixed(0)}"/>`;
+  for(let wy=top+8;wy<188;wy+=12)for(let wx=x+5;wx<x+w-9;wx+=9)if(rnd()<.26)win+=`<rect x="${wx.toFixed(0)}" y="${wy.toFixed(0)}" width="4" height="5"/>`;x+=w}
+ const palm=(x,sc,fl)=>`<use href="#palm" transform="translate(${x} 214) scale(${fl?-sc:sc} ${sc})"/>`;
+ return`<svg viewBox="0 0 1200 220" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><defs><linearGradient id="sunG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe680"/><stop offset="1" stop-color="#ff8a3d"/></linearGradient><mask id="sunM"><rect width="1200" height="220" fill="#fff"/>${[118,134,148,161,173,184].map((y,i)=>`<rect y="${y}" width="1200" height="${(2+i*1.3).toFixed(1)}" fill="#000"/>`).join('')}</mask><g id="palm" fill="#1a0814"><path d="M-3 0C-2-40 0-80 8-120L12-119C6-80 5-40 5 0Z"/><g transform="translate(10 -120)">${[-25,10,45,135,170,205,-70,250].map(a=>`<path transform="rotate(${a})" d="M0 0C16-12 38-12 58 6C38-1 18 2 0 6Z"/>`).join('')}</g></g></defs><circle cx="660" cy="150" r="104" fill="url(#sunG)" mask="url(#sunM)"/><path d="M0 196V150Q120 118 240 140T470 128T720 150T960 122T1200 140V196Z" fill="#b3325c" opacity=".7"/><g fill="#4a1236">${city}</g><g fill="#ffcf6b" opacity=".8">${win}</g><rect y="200" width="1200" height="20" fill="#1a0814"/>${palm(60,1,0)}${palm(150,.78,1)}${palm(430,.95,1)}${palm(880,1.05,0)}${palm(960,.8,1)}${palm(1140,1,0)}</svg>`}
+const SCENE=scene();
+
+/* ---------- cards ---------- */
+function cServer(u){const sv=u.srv||{};const pct=sv.slots?Math.min(100,Math.round((sv.pointe||0)/sv.slots*100)):0;const op=opens(sv.ouverture);const rec=recrute(u);
+ return`<article class="card srv"><div class="ban" style="--bc:${col(u.id)}">${MINI}<span class="type">${ic('srv')}Serveur</span>${u.featured?`<span class="feat">${ic('star')}À la une</span>`:''}</div><div class="sb"><a class="who sid" href="#profil-${esc(u.id)}">${avatar(u,'lg')}<span class="tx"><h3>${esc(u.pseudo)}</h3>${cert(u)}</span></a>
+ <div class="pills">${op?`<span class="pill soon">${op}</span>`:`<span class="pill ok">En ligne</span>`}${u.banned?'<span class="pill bad">Suspendu</span>':''}${rec.map(c=>typeL(C2R[c],1,'Recrute '+CHERCHE[c].toLowerCase())).join('')}</div>
+ ${tags(sv.tags)}<div><div class="meta" style="display:flex;justify-content:space-between;gap:8px"><span>${sv.pointe||0} en pointe</span><span>${sv.slots||'?'} slots</span></div><div class="meter" role="img" aria-label="${pct} % des slots remplis en pointe"><i style="width:${pct}%"></i></div></div>
+ <p class="clamp">${esc(u.bio)}</p><footer>${favB(u.id)}<a class="btn sm sp" href="#profil-${esc(u.id)}">Voir</a><button type="button" class="btn sm pri" data-act="contact" data-to="${esc(u.id)}">Contacter</button></footer></div></article>`}
+
+function cPerson(u,role){let sub='',body='';
+ if(role==='joueur'){const j=u.joueur||{};sub=esc(j.exp||'');body=`<div class="pills"><span class="pill ${j.style==='illegal'?'bad':j.style==='both'?'':'ok'}">RP ${(STYLE[j.style]||'Légal').toLowerCase()}</span>${(j.dispo||[]).map(d=>`<span class="tag">${esc(d)}</span>`).join('')}</div>`}
+ if(role==='staff'){const st=u.staff||{};sub=esc((st.postes||[]).join(', '));body=`<p class="meta">${esc(st.exp||'')}</p>`}
+ if(role==='streamer'){const sm=u.stream||{};sub=`${esc(sm.plat)}, ~${Number(sm.viewers)||0} viewers`;body=`<div class="pills">${isLive(u)?'<span class="pill live">En live</span>':''}<span class="pill ${esc(sm.statut)}">${STATUT[sm.statut]||''}</span></div>`}
+ const others=(u.roles||[]).filter(r=>r!==role&&r!=='serveur');
+ return`<article class="card"><div class="ptop">${typeL(role)}${others.map(r=>typeL(r,0)).join('')}${u.banned?'<span class="pill bad">Suspendu</span>':''}</div><a class="who" href="#profil-${esc(u.id)}">${avatar(u,'lg')}<span class="tx"><b>${esc(u.pseudo)} ${cert(u)}</b><small>${sub}</small></span></a>${body}<p class="clamp">${esc(u.bio)}</p><footer>${favB(u.id)}<a class="btn sm sp" href="#profil-${esc(u.id)}">Profil</a><button type="button" class="btn sm pri" data-act="contact" data-to="${esc(u.id)}">Contacter</button></footer></article>`}
+
+function cAnnonce(a){const s=byId(a.by);const r=C2R[a.cherche]||'joueur';
+ return`<article class="card"><a class="who" href="#profil-${esc(s.id)}">${avatar(s)}<span class="tx"><b>${esc(s.pseudo)} ${cert(s)}</b><small>${ic('srv')}Serveur, ${ago(a.at)}</small></span></a><div class="ptop">${typeL(r,1,'Cherche : '+(CHERCHE[a.cherche]||''))}${a.featured?`<span class="feat">${ic('star')}À la une</span>`:''}${opens(s.srv?.ouverture)?`<span class="pill soon">${opens(s.srv.ouverture)}</span>`:''}</div><h3>${esc(a.titre)}</h3><p>${esc(a.texte)}</p>${tags(a.postes)}<footer><button type="button" class="icb" data-act="report" data-kind="annonce" data-id="${esc(a.id)}" aria-label="Signaler cette annonce">${ic('flag')}</button><span class="meta sp">${s.srv?.pointe?s.srv.pointe+' en pointe':''}</span><button type="button" class="btn sm pri" data-act="contact" data-to="${esc(s.id)}" data-ref="${esc(a.id)}">Contacter</button></footer></article>`}
+
+const carousel=(id,title,sub,items,more)=>items.length?`<section class="wrap sec"><div class="sechead"><div><h2>${title}</h2>${sub?`<p>${sub}</p>`:''}</div><div class="row">${more||''}<div class="cbtns"><button type="button" class="icb" data-act="car" data-id="${id}" data-d="-1" aria-label="Précédent">${ic('chevL')}</button><button type="button" class="icb" data-act="car" data-id="${id}" data-d="1" aria-label="Suivant">${ic('chevR')}</button></div></div></div><div class="car" id="${id}" tabindex="0" aria-label="${title}">${items.map(h=>`<div>${h}</div>`).join('')}</div></section>`:'';
+
+/* ---------- home ---------- */
+function hero(){const n=r=>S.users.filter(u=>pub(u)&&has(u,r)).length;
+ const st=[['serveurs',n('serveur'),'serveurs'],['joueurs',n('joueur'),'joueurs'],['staff',n('staff'),'staff'],['streamers',n('streamer'),'streamers']];
+ const total=st.reduce((a,x)=>a+x[1],0);
+ const tiles=[['serveur','Un serveur','Recrute joueurs, staff et streamers','publier'],['joueur','Un joueur','Trouve le serveur fait pour toi','trouver'],['staff','Futur staff','Postule aux annonces staff','annonces-staff'],['streamer','Un streamer','Décroche des collabs','annonces-streamers']];
+ return`<section class="hero"><div class="wrap hero-in"><div><h1>Trouve ton serveur.<br>Trouve ton équipe.</h1><p>Les nouveaux serveurs FiveM recrutent ici. Joueurs, staff et streamers affichent leur profil. Tu filtres, tu contactes, c’est fait.</p>${total?`<div class="hstats">${st.map(([h,v,l])=>`<a href="#${h}"><b>${v}</b><span>${l}</span></a>`).join('')}</div>`:`<p class="new"><b>Le site vient d’ouvrir.</b> Inscris-toi parmi les premiers et sois le premier profil que les serveurs verront.</p>`}</div><div><p class="hq">Tu es…</p><div class="tiles">${tiles.map(([r,t,s,h])=>`<a class="tile r-${RC[r]}" href="#${h}"><span class="ti">${ic(RI[r])}</span><span class="tx"><b>${t}</b><small>${s}</small></span>${ic('arrow','ar')}</a>`).join('')}</div></div></div><div class="scene">${SCENE}</div></section>`}
+
+function pct(u){const c=[!!u.discord,(u.bio||'').length>=40,(u.roles||[]).length>0];
+ if(has(u,'serveur'))c.push(/cfx\.re\/join\//i.test(u.srv?.connect||''),(u.srv?.tags||[]).length>0,!!u.srv?.slots);
+ if(has(u,'joueur'))c.push((u.joueur?.dispo||[]).length>0);
+ if(has(u,'staff'))c.push((u.staff?.postes||[]).length>0,!!u.staff?.exp);
+ if(has(u,'streamer'))c.push(!!safeUrl(u.stream?.lien));
+ return Math.round(c.filter(Boolean).length/c.length*100)}
+
+function meBar(u){if(AUTH&&!AUTH.emailVerified)return`<section class="wrap"><div class="card mebar">${avatar(u,'lg')}<div class="grow"><b>Salut ${esc(u.pseudo)}, vérifie ton e-mail</b><span class="small">On t’a envoyé un lien à ${esc(AUTH.email)}. Regarde aussi dans les spams.</span></div><a class="btn pri" href="#moi">${ic('mail')}Voir</a></div></section>`;
+ const p=pct(u);const next=p<100?['Compléter mon profil','#moi']:u.certif==='non'?['Demander mon badge','#moi']:has(u,'serveur')?['Publier une annonce','#publier']:['Trouver un serveur','#trouver'];
+ return`<section class="wrap"><div class="card mebar">${avatar(u,'lg')}<div class="grow"><b>Salut ${esc(u.pseudo)}, ton profil est complété à ${p} %</b><div class="meter"><i style="width:${p}%"></i></div><span class="small">${p<100?'Un profil complet sort en premier dans les recherches.':u.certif==='oui'?'Ton badge Certifié est actif.':u.certif==='attente'?'Ta demande de badge est en cours de vérification.':'Tu peux maintenant demander ton badge Certifié.'}</span></div><a class="btn pri" href="${next[1]}">${next[0]}</a></div></section>`}
+
+function vHome(){const u=me();const today=ymd(Date.now());
+ const servers=S.users.filter(x=>pub(x)&&has(x,'serveur'));
+ const feat=servers.filter(x=>x.featured).sort((a,b)=>b.at-a.at);
+ const soon=servers.filter(x=>x.srv?.ouverture&&x.srv.ouverture>=today).sort((a,b)=>a.srv.ouverture.localeCompare(b.srv.ouverture));
+ const ann=S.annonces.filter(annOk).sort((a,b)=>(!!b.featured-!!a.featured)||b.at-a.at);
+ const strm=S.users.filter(x=>pub(x)&&has(x,'streamer')&&(isLive(x)||x.stream?.statut==='collab'||x.stream?.statut==='cherche')).sort((a,b)=>isLive(b)-isLive(a)||(b.stream?.viewers||0)-(a.stream?.viewers||0));
+ const beg=servers.filter(x=>(x.srv?.tags||[]).includes('Débutants acceptés')).sort((a,b)=>(b.certif==='oui')-(a.certif==='oui')).slice(0,3);
+ return hero()+(u?meBar(u):'')
+ +carousel('c-feat','À la une','Les serveurs mis en avant par l’équipe.',feat.map(cServer))
+ +carousel('c-soon','Ils ouvrent bientôt','Sois là dès le premier jour, les places partent vite.',soon.map(cServer))
+ +`<section class="wrap sec"><div class="sechead"><div><h2>Dernières annonces</h2><p>Ce que les serveurs cherchent en ce moment.</p></div><a class="btn sm" href="#annonces">Toutes les annonces (${ann.length})</a></div><div class="grid">${ann.slice(0,6).map(cAnnonce).join('')||`<div class="empty">Aucune annonce pour l’instant. Tu as un serveur ? <a href="#publier">Publie la première</a>.</div>`}</div></section>`
+ +carousel('c-strm','Streamers dispo pour une collab','Ceux en live apparaissent en premier.',strm.map(x=>cPerson(x,'streamer')),'<a class="btn sm" href="#streamers">Tous</a>')
+ +`<section class="band"><div class="wrap sec newb"><div><h2>Nouveau sur FiveM ?</h2><p>Réponds à 4 questions et on te montre les serveurs qui te correspondent. Le guide t’explique le vocabulaire et comment réussir ta première whitelist.</p><div class="row"><a class="btn pri" href="#trouver">${ic('target')}Trouver mon serveur</a><a class="btn" href="#guide">${ic('book')}Lire le guide</a></div></div>${beg.length?`<div class="minilist">${beg.map(s=>`<a class="card who" href="#profil-${esc(s.id)}">${avatar(s)}<span class="tx" style="flex:1"><b>${esc(s.pseudo)} ${cert(s)}</b><small>${ic('srv')}Serveur, accepte les débutants</small></span>${ic('chevR')}</a>`).join('')}</div>`:''}</div></section>`
+ +howCert()+(AUTH?'':joinCta())}
+
+function howCert(){return`<section class="wrap sec"><div class="sechead"><div><h2>Le badge Certifié</h2><p>Le badge vert veut dire que le créateur du site a vérifié le profil à la main. Fini les faux serveurs et les comptes usurpés.</p></div><a class="btn sm" href="#moi">Demander mon badge</a></div><div class="how-g">${[['serveur','Serveurs',['Discord officiel et adresse cfx.re renseignés','Règlement publié','On rejoint le Discord et on se connecte au serveur']],['streamer','Streamers',['Lien de la chaîne renseigné','Code CRP à mettre dans la bio de ta chaîne','On vérifie que le code est bien là']],['joueur','Joueurs et staff',['Discord et présentation complète','Disponibilités, postes ou expérience indiqués','On contacte un ancien serveur que tu cites']]].map(([r,t,l])=>`<div class="card how"><h3>${typeL(r,1,t)}</h3><ul class="crit">${l.map(x=>`<li class="ok">${CHECK}${x}</li>`).join('')}</ul></div>`).join('')}</div></section>`}
+
+function joinCta(){return`<section class="join"><div class="wrap sec"><div><h2>Ton prochain serveur t’attend</h2><ul><li>${ic('check')}Gratuit, deux minutes pour créer ton profil</li><li>${ic('check')}Les serveurs te contactent directement</li><li>${ic('check')}Badge Certifié contre les arnaques</li></ul></div><div class="tiles">${['serveur','joueur','staff','streamer'].map(r=>`<a class="tile r-${RC[r]}" href="#inscription-${r}"><span class="ti">${ic(RI[r])}</span><span class="tx"><b>Je m’inscris</b><small>en tant que ${ROLE[r].toLowerCase()}</small></span>${ic('arrow','ar')}</a>`).join('')}</div></div></section>`}
+
+/* ---------- lists ---------- */
+function filters(r){
+ const seg=(k,opts)=>`<div class="seg" role="group">${opts.map(([v,l])=>`<button type="button" class="fchip" data-act="f" data-k="${k}" data-v="${esc(v)}" aria-pressed="${F[k]===v}">${esc(l)}</button>`).join('')}</div>`;
+ const trow=list=>list.map(t=>`<button type="button" class="fchip" data-act="ftag" data-v="${esc(t)}" aria-pressed="${F.tags.includes(t)}">${esc(t)}</button>`).join('');
+ let g='';
+ if(r==='annonces')g=seg('cherche',[['tous','Tout'],['joueurs','Joueurs'],['staff','Staff'],['streamers','Streamers']])+trow(['Whitelist','Légal','Illégal','Débutants acceptés']);
+ if(r==='serveurs')g=seg('style',[['tous','Tous'],['soon','Ouvrent bientôt'],['open','Déjà ouverts']])+trow(TAGS);
+ if(r==='joueurs')g=seg('style',[['tous','Tous les styles'],['legal','Légal'],['illegal','Illégal']]);
+ if(r==='staff')g=seg('poste',[['tous','Tous les postes'],...POSTES.map(p=>[p,p])]);
+ if(r==='streamers')g=seg('statut',[['tous','Tous'],['live','En live'],...Object.entries(STATUT)])+seg('plat',[['tous','Toutes plateformes'],...PLAT.map(p=>[p,p])]);
+ return`<div class="filters"><input class="search" id="q" type="search" placeholder="Rechercher un nom, un mot…" value="${esc(F.q)}" aria-label="Rechercher"><div class="frow">${g}<button type="button" class="fchip" data-act="fcert" aria-pressed="${F.certif}"><span class="cert">${SEAL}</span>Certifiés</button></div></div>`}
+
+const HEAD={annonces:['Annonces','Ce que les serveurs cherchent : joueurs, staff ou streamers.'],serveurs:['Serveurs','Nouveaux ou installés. Les certifiés ont été vérifiés à la main.'],joueurs:['Joueurs','Des joueurs qui cherchent un serveur ou un groupe.'],staff:['Candidats staff','Modos, supports, devs et mappeurs prêts à rejoindre une équipe.'],streamers:['Streamers RP','Leur statut te dit tout de suite qui est ouvert à une collab.']};
+
+function vList(r){const tal=['joueurs','staff','streamers'].includes(r);const n=role=>S.users.filter(u=>pub(u)&&has(u,role)).length;
+ const head=`<div class="sechead"><div><h1>${HEAD[r][0]}</h1><p>${HEAD[r][1]}</p></div>${r==='annonces'?'<a class="btn pri sm" href="#publier">+ Publier une annonce</a>':me()?'':`<a class="btn sm" href="#inscription-${r==='serveurs'?'serveur':C2R[r]}">Apparaître ici</a>`}</div>`;
+ const tb=tal?`<div class="talents">${[['joueurs','joueur','Joueurs'],['staff','staff','Staff'],['streamers','streamer','Streamers']].map(([h,role,l])=>`<a href="#${h}" class="r-${RC[role]}${r===h?' on':''}">${ic(RI[role])}${l}<b>${n(role)}</b></a>`).join('')}</div>`:'';
+ return`<section class="wrap sec">${tb}${head}${filters(r)}<p class="count" id="count"></p><div class="grid" id="list"></div></section>`}
+
+function match(...xs){const q=F.q.trim().toLowerCase();return!q||xs.join(' ').toLowerCase().includes(q)}
+const certFirst=(a,b)=>(!!b.featured-!!a.featured)||(b.certif==='oui')-(a.certif==='oui')||(b.at||0)-(a.at||0);
+
+function renderList(){const r=R.route,el=$('#list');if(!el)return;let items=[],html='';
+ if(r==='annonces'){items=S.annonces.filter(a=>{if(!annOk(a))return false;const s=byId(a.by);const all=[...(s.srv?.tags||[]),...(a.postes||[])];return(F.cherche==='tous'||a.cherche===F.cherche)&&F.tags.every(t=>all.includes(t))&&(!F.certif||s.certif==='oui')&&match(a.titre,a.texte,s.pseudo,all.join(' '))}).sort((a,b)=>(!!b.featured-!!a.featured)||b.at-a.at);html=items.map(cAnnonce).join('')}
+ else{const role={serveurs:'serveur',joueurs:'joueur',staff:'staff',streamers:'streamer'}[r];const today=ymd(Date.now());
+  items=S.users.filter(u=>pub(u)&&has(u,role)&&(!F.certif||u.certif==='oui')&&match(u.pseudo,u.bio,(u.srv?.tags||[]).join(' '),(u.staff?.postes||[]).join(' '),u.stream?.plat||''));
+  if(r==='serveurs'){items=items.filter(u=>F.tags.every(t=>(u.srv?.tags||[]).includes(t)));if(F.style==='soon')items=items.filter(u=>u.srv?.ouverture>=today);if(F.style==='open')items=items.filter(u=>!(u.srv?.ouverture>=today))}
+  if(r==='joueurs'&&F.style!=='tous')items=items.filter(u=>u.joueur?.style===F.style||u.joueur?.style==='both');
+  if(r==='staff'&&F.poste!=='tous')items=items.filter(u=>(u.staff?.postes||[]).includes(F.poste));
+  if(r==='streamers')items=items.filter(u=>(F.statut==='tous'||(F.statut==='live'?isLive(u):u.stream?.statut===F.statut))&&(F.plat==='tous'||u.stream?.plat===F.plat));
+  items.sort(r==='streamers'?(a,b)=>isLive(b)-isLive(a)||certFirst(a,b):certFirst);html=items.map(u=>r==='serveurs'?cServer(u):cPerson(u,role)).join('')}
+ const word={annonces:['annonce','annonces'],serveurs:['serveur','serveurs'],joueurs:['joueur','joueurs'],staff:['candidat','candidats'],streamers:['streamer','streamers']}[r];
+ $('#count').textContent=pl(items.length,word[0],word[1]);
+ const any=r==='annonces'?S.annonces.length:S.users.length;
+ el.innerHTML=html||`<div class="empty">${any?'Personne ne correspond pour l’instant. Retire un filtre.':r==='annonces'?'Aucune annonce pour l’instant. <a href="#publier">Publie la première</a>.':'Personne ici pour l’instant. <a href="#inscription">Sois le premier</a>.'}</div>`}
+
+/* ---------- quiz & guide ---------- */
+function scoreSrv(s){const t=s.srv?.tags||[];let sc=0,max=0;const why=[];const add=(w,ok,txt)=>{max+=w;if(ok){sc+=w;why.push(txt)}};
+ if(Q.niveau==='debutant')add(3,t.includes('Débutants acceptés'),'Accepte les débutants');
+ if(Q.niveau==='confirme')add(2,t.includes('Sérieux')||t.includes('Whitelist'),'RP sérieux');
+ if(Q.style==='legal')add(3,t.includes('Légal'),'Pôle légal');
+ if(Q.style==='illegal')add(3,t.includes('Illégal'),'Pôle illégal');
+ if(Q.style==='both')add(3,t.includes('Légal')&&t.includes('Illégal'),'Légal et illégal');
+ if(Q.wl==='oui')add(2,t.includes('Whitelist'),'Whitelist');
+ if(Q.wl==='non')add(2,!t.includes('Whitelist'),'Sans whitelist');
+ if(Q.stream==='oui')add(2,S.annonces.some(a=>a.by===s.id&&a.cherche==='streamers'),'Cherche des streamers');
+ add(1,s.certif==='oui','Certifié');
+ return{s,p:max?Math.round(sc/max*100):0,why}}
+
+function vTrouver(){const qs=[['niveau','Ton niveau en RP',[['debutant','Je débute'],['confirme','J’ai de l’expérience']]],['style','Ton style',[['legal','Légal'],['illegal','Illégal'],['both','Les deux']]],['wl','La whitelist',[['oui','Je veux un serveur whitelist'],['non','Je veux jouer tout de suite'],['egal','Peu importe']]],['stream','Tu streames ?',[['oui','Oui'],['non','Non']]]];
+ const done=Object.values(Q).filter(Boolean).length;const servers=S.users.filter(u=>pub(u)&&has(u,'serveur'));
+ const res=done?servers.map(scoreSrv).sort((a,b)=>b.p-a.p).slice(0,4):[];
+ const right=!servers.length?`<div class="empty">Aucun serveur inscrit pour l’instant. Reviens vite, ou partage le site à ton serveur préféré.</div>`:done?res.map(({s,p,why})=>`<div class="card"><div class="match"><span class="pct">${p}%</span><a class="who" href="#profil-${esc(s.id)}">${avatar(s)}<span class="tx"><b>${esc(s.pseudo)} ${cert(s)}</b><small>${ic('srv')}Serveur${opens(s.srv?.ouverture)?', '+opens(s.srv.ouverture).toLowerCase():''}</small></span></a></div><div class="pills">${why.map(w=>`<span class="pill ok">${ic('check')}${w}</span>`).join('')}</div><footer><a class="btn sm sp" href="#profil-${esc(s.id)}">Voir</a><button type="button" class="btn sm pri" data-act="contact" data-to="${esc(s.id)}">Contacter</button></footer></div>`).join(''):`<div class="empty">Réponds à une question pour voir tes serveurs compatibles.</div>`;
+ return`<section class="wrap sec"><div class="sechead"><div><h1>Trouve ton serveur</h1><p>Quatre questions, et les serveurs les plus compatibles remontent tout seuls.</p></div></div><div class="quiz"><div class="card">${qs.map(([k,t,o])=>`<div class="qq"><b>${t}</b><div class="chips">${o.map(([v,l])=>`<button type="button" class="fchip" data-act="q" data-k="${k}" data-v="${v}" aria-pressed="${Q[k]===v}">${l}</button>`).join('')}</div></div>`).join('')}<button type="button" class="btn sm" data-act="qreset" style="align-self:flex-start">Recommencer</button></div><div class="side">${right}</div></div></section>`}
+
+function vGuide(){const lex=[['RP','Roleplay : tu incarnes un personnage et tu restes dans son rôle.'],['HRP','Hors roleplay : ce qui concerne le joueur, pas le personnage.'],['Whitelist','Entretien ou questionnaire à passer avant de pouvoir jouer sur le serveur.'],['FearRP','Ton personnage tient à sa vie : face à une arme, il obéit.'],['PowerGaming','Forcer une action irréaliste ou impossible pour gagner.'],['MetaGaming','Utiliser en jeu une info apprise hors du jeu (stream, Discord).'],['Freekill','Tuer quelqu’un sans raison RP valable. Sanctionné partout.'],['VDM','Écraser volontairement quelqu’un avec un véhicule sans raison RP.'],['Wipe','Remise à zéro des personnages et de l’argent du serveur.'],['Ticket','Demande d’aide au staff, souvent sur le Discord du serveur.']];
+ const tips=(r,t,l)=>`<div class="card">${typeL(r)}<h3>${t}</h3><ul class="crit">${l.map(x=>`<li class="ok">${CHECK}${x}</li>`).join('')}</ul></div>`;
+ return`<section class="wrap sec"><div class="sechead"><div><h1>Guide du débutant</h1><p>Tout ce qu’il faut savoir pour commencer le RP sur FiveM sans galérer.</p></div><a class="btn pri sm" href="#trouver">${ic('target')}Trouver mon serveur</a></div>
+ <h2 style="font-size:22px;margin:8px 0 12px">Commencer en 4 étapes</h2><ol class="steps"><li><b>Avoir GTA V sur PC</b><span class="meta">FiveM marche avec la version PC du jeu (Steam, Epic ou Rockstar). Pas sur console.</span></li><li><b>Installer FiveM</b><span class="meta">Le lanceur gratuit se télécharge sur le site officiel fivem.net.</span></li><li><b>Choisir ton serveur</b><span class="meta">Fais le test de compatibilité ici, puis rejoins le Discord du serveur.</span></li><li><b>Lire le règlement</b><span class="meta">Passe la whitelist si besoin, crée ton personnage et lance-toi.</span></li></ol>
+ <h2 style="font-size:22px;margin:32px 0 12px">Le vocabulaire</h2><div class="lex">${lex.map(([t,d])=>`<div><b>${t}</b><span>${d}</span></div>`).join('')}</div>
+ <div class="how-g" style="margin-top:32px">${tips('joueur','Réussir ta première whitelist',['Écris un vrai passé à ton personnage : d’où il vient, ce qu’il veut','Connais le règlement par cœur, on te posera des questions dessus','Un micro correct et un endroit calme','Reste poli et patient, même si on te refuse la première fois'])}${tips('streamer','Trouver une collab',['Mets ton statut sur « Ouvert aux collabs »','Active « En live » quand tu streames pour remonter en premier','Contacte les serveurs qui ont une annonce streamers','Demande ton badge avec ton code CRP'])}${tips('serveur','Bien recruter',['Une annonce par besoin : staff, joueurs ou streamers','Donne tes conditions et ce que tu offres','Indique ta date d’ouverture pour apparaître dans « Ils ouvrent bientôt »','Fais certifier ton serveur pour inspirer confiance'])}</div></section>`}
+
+function vLegal(){const sec=(t,b)=>`<div class="card"><h2 class="h">${t}</h2>${b}</div>`;
+ return`<section class="wrap sec narrow"><div class="sechead"><div><h1>Mentions légales et confidentialité</h1><p>Mis à jour le 13 décembre 2026.</p></div></div><div class="side">
+ ${sec('Qui édite le site',`<p>Casting RP est un site communautaire édité à titre non professionnel par son créateur. Pour toute question, écris à l’« Équipe Casting RP » depuis la messagerie du site.</p><p>Casting RP n’est pas affilié à Rockstar Games, Take-Two Interactive ni Cfx.re. GTA V et FiveM appartiennent à leurs propriétaires.</p>`)}
+ ${sec('Hébergement',`<p>Pages du site : GitHub Pages, GitHub, Inc., 88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, États-Unis.</p><p>Comptes et données : Firebase (Google), données stockées dans l’Union européenne.</p>`)}
+ ${sec('Les données qu’on garde',`<ul class="crit"><li class="ok">${CHECK}Ton e-mail et ton mot de passe, gérés et chiffrés par Firebase. Ton e-mail n’est jamais affiché.</li><li class="ok">${CHECK}Ton profil public : pseudo, Discord, présentation et infos de jeu. Tout le monde peut le voir.</li><li class="ok">${CHECK}Tes messages, visibles seulement par toi et la personne à qui tu écris.</li><li class="ok">${CHECK}Tes favoris et tes signalements.</li></ul><p>Ces données servent uniquement à faire marcher le site. Elles ne sont ni vendues ni utilisées pour de la pub.</p>`)}
+ ${sec('Tes droits',`<p>Tu peux modifier ton profil à tout moment, et supprimer ton compte depuis « Mon profil » : ton profil, tes annonces et tes favoris sont alors effacés. Pour toute autre demande (accès, correction, effacement), écris à l’équipe depuis la messagerie. Tu peux aussi saisir la CNIL (cnil.fr).</p>`)}
+ ${sec('Âge minimum',`<p>Il faut avoir au moins 15 ans pour créer un compte, ou l’accord d’un parent.</p>`)}
+ ${sec('Charte',`<ul class="crit"><li class="ok">${CHECK}Respect de tout le monde, pas d’insultes ni de harcèlement.</li><li class="ok">${CHECK}Pas d’arnaque, pas de faux serveur, pas d’usurpation.</li><li class="ok">${CHECK}Pas de pub sauvage en message privé.</li></ul><p>Le créateur du site peut retirer un badge, suspendre ou supprimer un compte qui ne respecte pas la charte.</p>`)}
+ ${sec('Cookies',`<p>Le site n’utilise pas de cookies publicitaires. Firebase garde ta session de connexion dans ton navigateur.</p>`)}
+ </div></section>`}
+
+/* ---------- profile ---------- */
+function vProfil(id){const u=byId(id);const nf=`<section class="wrap sec narrow"><div class="card form"><h1>Profil introuvable</h1><p>Il a peut-être été supprimé ou suspendu.</p><a class="btn" href="#accueil" style="align-self:flex-start">Retour à l’accueil</a></div></section>`;
+ if(!pub(u))return nf;
+ const f=[];const add=(t,v)=>{if(v!==''&&v!=null)f.push(`<div><dt>${t}</dt><dd>${v}</dd></div>`)};const srv=has(u,'serveur');
+ if(srv){const s=u.srv||{};add('Statut',opens(s.ouverture)?`${opens(s.ouverture)} (${fdate(s.ouverture)})`:'En ligne');add('Joueurs en pointe',`${Number(s.pointe)||0} sur ${Number(s.slots)||'?'} slots`);add('Connexion',esc(s.connect||'Pas encore communiquée'));add('Style',esc((s.tags||[]).join(', ')||'Non précisé'));add('Règlement',s.reglement?'Publié':'Pas encore publié')}
+ if(has(u,'joueur')){const j=u.joueur||{};add('Style de RP',STYLE[j.style]||'Légal');add('Expérience',esc(j.exp));add('Disponibilités',esc((j.dispo||[]).join(', ')||'Non précisé'))}
+ if(has(u,'staff')){const st=u.staff||{};add('Postes visés',esc((st.postes||[]).join(', ')||'Non précisé'));add('Expérience staff',esc(st.exp||'Non précisée'))}
+ if(has(u,'streamer')){const sm=u.stream||{};add('Statut streamer',`${isLive(u)?'<span class="pill live">En live</span> ':''}<span class="pill ${esc(sm.statut)}">${STATUT[sm.statut]||''}</span>`);add('Plateforme',esc(sm.plat));add('Viewers moyens','~'+(Number(sm.viewers)||0));const l=safeUrl(sm.lien);if(l)add('Chaîne',`<a href="${esc(l)}" target="_blank" rel="noopener nofollow">${esc(l.replace(/^https:\/\/(www\.)?/,''))}</a>`)}
+ add('Discord',esc(u.discord||'Non renseigné'));
+ const mine=u.id===S.me;const ann=S.annonces.filter(a=>a.by===u.id).sort((a,b)=>b.at-a.at);
+ const backTo=srv?'serveurs':has(u,'streamer')?'streamers':has(u,'staff')?'staff':'joueurs';
+ const adminBox=OWNER&&!mine?`<div class="card admbox" style="margin-top:16px"><b>${ic('crown')}Admin</b><div class="row">${u.certif==='oui'?`<button type="button" class="btn sm" data-act="a-cert" data-id="${esc(u.id)}">Retirer le badge</button>`:`<button type="button" class="btn sm ok" data-act="a-cert" data-id="${esc(u.id)}">Certifier</button>`}${srv?`<button type="button" class="btn sm" data-act="a-feat" data-id="${esc(u.id)}">${u.featured?'Retirer de la une':'Mettre à la une'}</button>`:''}<button type="button" class="btn sm bad" data-act="a-ban" data-id="${esc(u.id)}">${u.banned?'Réactiver':'Suspendre'}</button></div></div>`:'';
+ return`<section class="wrap sec"><a class="back" href="#${backTo}">← ${HEAD[backTo][0]}</a><div class="card idcard ${srv?'':'per'}">${srv?`<div class="ban" style="--bc:${col(u.id)}">${MINI}<span class="type">${ic('srv')}Serveur</span>${u.featured?`<span class="feat">${ic('star')}À la une</span>`:''}</div>`:''}<div class="idin"><div class="id-top">${avatar(u,'xl')}<div><h1>${esc(u.pseudo)}</h1><div class="pills" style="margin-top:8px">${srv?'':(u.roles||[]).map(r=>typeL(r)).join('')}${cert(u)}${u.banned?'<span class="pill bad">Suspendu</span>':''}</div></div></div><p class="bio">${esc(u.bio||'Pas encore de présentation.')}</p><dl class="facts">${f.join('')}</dl><div class="row">${mine?'<a class="btn pri" href="#moi">Modifier mon profil</a>':`<button type="button" class="btn pri" data-act="contact" data-to="${esc(u.id)}">Contacter ${esc(u.pseudo)}</button>${favB(u.id)}<button type="button" class="btn sm" data-act="report" data-kind="user" data-id="${esc(u.id)}">${ic('flag')}Signaler</button>`}</div></div></div>${adminBox}${ann.length?`<div class="sechead" style="margin-top:32px"><h2>Ses annonces</h2></div><div class="grid">${ann.map(cAnnonce).join('')}</div>`:''}</section>`}
+
+/* ---------- forms ---------- */
+function profileFields(u){const r=u.roles||[],j=u.joueur||{},st=u.staff||{},sv=u.srv||{},sm=u.stream||{};const sec=k=>`data-sec="${k}"${r.includes(k)?'':' hidden'}`;
+ return`<fieldset class="field"><legend>Tu es… (plusieurs choix possibles)</legend><div class="roles">${Object.entries(ROLE).map(([k,l])=>`<label class="chip rolec r-${RC[k]}"><input type="checkbox" name="roles" value="${k}"${r.includes(k)?' checked':''}><span><span class="ti">${ic(RI[k])}</span><span class="tx"><b>${l}</b><small>${RDESC[k]}</small></span></span></label>`).join('')}</div></fieldset>
+<div class="field"><label for="pf-pseudo">Pseudo, ou nom du serveur</label><input id="pf-pseudo" name="pseudo" maxlength="24" value="${esc(u.pseudo)}" autocomplete="nickname"></div>
+<div class="field"><label for="pf-discord">Discord</label><input id="pf-discord" name="discord" maxlength="60" value="${esc(u.discord)}" placeholder="Ton pseudo Discord ou discord.gg/ton-serveur"></div>
+<div class="field"><label for="pf-bio">Présentation</label><textarea id="pf-bio" name="bio" rows="3" maxlength="300" placeholder="Ton style de RP, ce que tu cherches, ce que tu proposes">${esc(u.bio)}</textarea></div>
+<fieldset class="sub r-sv" ${sec('serveur')}><legend>Ton serveur</legend><div class="two"><div class="field"><label for="pf-pointe">Joueurs en pointe</label><input id="pf-pointe" name="pointe" type="number" inputmode="numeric" min="0" max="2048" value="${esc(sv.pointe??'')}"></div><div class="field"><label for="pf-slots">Slots</label><input id="pf-slots" name="slots" type="number" inputmode="numeric" min="1" max="2048" value="${esc(sv.slots??'')}"></div></div><div class="field"><label for="pf-connect">Adresse de connexion</label><input id="pf-connect" name="connect" maxlength="60" value="${esc(sv.connect)}" placeholder="cfx.re/join/abc123"></div><div class="field"><label for="pf-ouv">Date d’ouverture, si pas encore ouvert</label><input id="pf-ouv" name="ouverture" type="date" value="${esc(sv.ouverture)}"></div><div class="field"><span class="lab">Style du serveur</span><div class="chips">${TAGS.map(t=>chip('tags',t,t,(sv.tags||[]).includes(t))).join('')}</div></div><label class="check"><input type="checkbox" name="reglement"${sv.reglement?' checked':''}> Le règlement est publié sur notre Discord</label></fieldset>
+<fieldset class="sub r-jo" ${sec('joueur')}><legend>Toi en jeu</legend><div class="field"><span class="lab">Style de RP</span><div class="chips">${Object.entries(STYLE).map(([k,l])=>chip('style',k,l,(j.style||'legal')===k,'radio')).join('')}</div></div><div class="field"><label for="pf-exp">Expérience</label><select id="pf-exp" name="exp">${EXP.map(e=>`<option${(j.exp||EXP[0])===e?' selected':''}>${e}</option>`).join('')}</select></div><div class="field"><span class="lab">Disponibilités</span><div class="chips">${DISPO.map(d=>chip('dispo',d,d,(j.dispo||[]).includes(d))).join('')}</div></div></fieldset>
+<fieldset class="sub r-st" ${sec('staff')}><legend>Candidature staff</legend><div class="field"><span class="lab">Postes visés</span><div class="chips">${POSTES.map(p=>chip('postes',p,p,(st.postes||[]).includes(p))).join('')}</div></div><div class="field"><label for="pf-sexp">Expérience staff</label><input id="pf-sexp" name="sexp" maxlength="120" value="${esc(st.exp)}" placeholder="Ex. Modo 6 mois sur un serveur de 64 slots"></div></fieldset>
+<fieldset class="sub r-sm" ${sec('streamer')}><legend>Ta chaîne</legend><div class="field"><span class="lab">Plateforme</span><div class="chips">${PLAT.map(p=>chip('plat',p,p,(sm.plat||'Twitch')===p,'radio')).join('')}</div></div><div class="field"><label for="pf-lien">Lien de ta chaîne</label><input id="pf-lien" name="lien" type="url" maxlength="120" value="${esc(sm.lien)}" placeholder="https://twitch.tv/tonpseudo"></div><div class="two"><div class="field"><label for="pf-viewers">Viewers moyens</label><input id="pf-viewers" name="viewers" type="number" inputmode="numeric" min="0" value="${esc(sm.viewers??'')}"></div><div class="field"><label for="pf-statut">Statut</label><select id="pf-statut" name="statut">${Object.entries(STATUT).map(([k,l])=>`<option value="${k}"${(sm.statut||'collab')===k?' selected':''}>${l}</option>`).join('')}</select></div></div></fieldset>`}
+
+function readProfile(f,old={}){const d=new FormData(f),g=k=>String(d.get(k)||'').trim(),all=k=>d.getAll(k).map(String);
+ const int=(k,mx)=>Math.min(mx,Math.max(0,Math.round(+g(k)||0)));
+ return{pseudo:g('pseudo'),discord:g('discord').slice(0,60),bio:g('bio').slice(0,300),roles:all('roles').filter(r=>ROLE[r]),
+ srv:{pointe:int('pointe',2048),slots:int('slots',2048),connect:g('connect').slice(0,60),ouverture:g('ouverture'),tags:all('tags'),reglement:d.has('reglement')},
+ joueur:{style:g('style')||'legal',exp:g('exp')||EXP[0],dispo:all('dispo')},
+ staff:{postes:all('postes'),exp:g('sexp').slice(0,120)},
+ stream:{live:!!old.stream?.live,liveAt:old.stream?.liveAt||0,plat:g('plat')||'Twitch',lien:g('lien').slice(0,120),viewers:int('viewers',1e6),statut:g('statut')||'collab'}}}
+
+function checkProfile(o,selfId){
+ if(!o.roles.length)return'Choisis au moins un rôle : serveur, joueur, staff ou streamer.';
+ if(o.pseudo.length<3)return'Ton pseudo doit faire au moins 3 caractères.';
+ if(!/^[\p{L}\p{N} ._'-]{3,24}$/u.test(o.pseudo)||o.pseudo.startsWith('__'))return'Ton pseudo ne peut contenir que des lettres, des chiffres, des espaces et . _ \' -';
+ if(S.users.some(u=>u.id!==selfId&&u.pseudoLower===o.pseudo.toLowerCase()))return'Ce pseudo est déjà pris.';
+ if(!o.discord)return'Ajoute ton Discord : c’est par là que les gens te retrouvent aussi.';
+ if(o.roles.includes('streamer')&&o.stream.lien&&!safeUrl(o.stream.lien))return'Le lien de ta chaîne doit commencer par https://';
+ return''}
+
+function gate(t,sub){return`<section class="wrap sec narrow"><div class="card form"><h1>${t}</h1><p>${sub}</p><div class="row"><a class="btn pri" href="#inscription" data-act="auth" data-v="new" data-go="1">Créer mon profil</a><a class="btn" href="#inscription" data-act="auth" data-v="login" data-go="1">J’ai déjà un compte</a></div></div></section>`}
+
+function vFinish(){return`<section class="wrap sec narrow"><form id="f-finish" class="card form" novalidate><h1>Termine ton profil</h1><p class="lead">Ton compte ${esc(AUTH.email)} est créé. Il ne manque que ton profil pour apparaître sur le site.</p>${profileFields(R.param?{roles:[R.param]}:{})}<p class="err" id="fin-err"></p><button class="btn pri">Créer mon profil</button><button type="button" class="linkb" data-act="logout">Se déconnecter</button></form></section>`}
+
+function vInscription(){const u=me();
+ if(AUTH&&!u)return vFinish();
+ if(u)return`<section class="wrap sec narrow"><div class="card form"><h1>Tu es connecté</h1><p>En tant que ${esc(u.pseudo)}.</p><div class="row"><a class="btn pri" href="#moi">Mon profil</a><button type="button" class="btn" data-act="logout">Se déconnecter</button></div></div></section>`;
+ const tab=`<div class="tabs2">${[['new','Créer un compte'],['login','J’ai déjà un compte']].map(([k,l])=>`<button type="button" class="fchip" data-act="auth" data-v="${k}" aria-pressed="${T.auth===k}">${l}</button>`).join('')}</div>`;
+ if(T.auth==='login')return`<section class="wrap sec narrow">${tab}<form id="f-login" class="card form" novalidate><h1>Connexion</h1><div class="field"><label for="lg-mail">E-mail</label><input id="lg-mail" name="mail" type="email" autocomplete="email"></div>${pwField('lg-pw','Mot de passe','current-password',0)}<p class="err" id="lg-err"></p><button class="btn pri">Me connecter</button><button type="button" class="linkb" data-act="forgot">Mot de passe oublié ?</button></form></section>`;
+ const pre=R.param?{roles:[R.param]}:{};
+ return`<section class="wrap sec narrow">${tab}<form id="f-new" class="card form" novalidate><h1>Crée ton profil</h1><p class="lead">Gratuit, deux minutes. Tu pourras tout modifier ensuite.</p>${profileFields(pre)}<fieldset class="sub acc"><legend>${ic('lock')} Ton compte</legend><div class="field"><label for="pf-mail">E-mail</label><input id="pf-mail" name="mail" type="email" autocomplete="email" maxlength="120" placeholder="toi@exemple.fr"><span class="small">Jamais affiché sur le site. Il sert à te connecter et à récupérer ton compte.</span></div>${pwField('pw1','Mot de passe','new-password',1)}${pwField('pw2','Confirme le mot de passe','new-password',0)}</fieldset><label class="check"><input type="checkbox" id="pf-charte"> J’accepte la <a href="#legal" target="_blank">charte et la politique de confidentialité</a>, et j’ai au moins 15 ans (ou l’accord d’un parent).</label><p class="err" id="new-err"></p><button class="btn pri">Créer mon profil</button><p class="note">Ton mot de passe est chiffré par Firebase (Google) : personne ne peut le lire, même pas le créateur du site.</p></form></section>`}
+
+function crit(u){const L=[{t:'Discord renseigné',ok:!!u.discord},{t:'Présentation d’au moins 40 caractères',ok:(u.bio||'').length>=40}];
+ if(has(u,'serveur'))L.push({t:'Adresse de connexion cfx.re/join/…',ok:/cfx\.re\/join\/\w+/i.test(u.srv?.connect||'')},{t:'Règlement publié',ok:!!u.srv?.reglement});
+ if(has(u,'streamer'))L.push({t:'Lien de ta chaîne',ok:!!safeUrl(u.stream?.lien)});
+ if(has(u,'staff'))L.push({t:'Postes visés et expérience staff',ok:(u.staff?.postes||[]).length>0&&!!u.staff?.exp});
+ if(has(u,'joueur')&&!has(u,'staff'))L.push({t:'Au moins une disponibilité',ok:(u.joueur?.dispo||[]).length>0});
+ return L}
+const vcode=id=>{let h=5;for(const c of id)h=(h*33+c.charCodeAt(0))>>>0;return'CRP-'+h.toString(36).slice(-4).toUpperCase()};
+function manual(u){const m=[];if(has(u,'serveur'))m.push('rejoindre son Discord et se connecter au serveur');if(has(u,'streamer'))m.push(`voir le code <b>${vcode(u.id)}</b> dans la bio de sa chaîne`);if(has(u,'joueur')||has(u,'staff'))m.push('contacter un ancien serveur cité');return m.join(' ; ')||'vérifier le profil'}
+
+function certBox(u){const L=crit(u),verified=!!AUTH?.emailVerified;const L2=[...L,{t:'E-mail vérifié',ok:verified}];const ok=L2.every(x=>x.ok);
+ const st={non:['Pas encore certifié','Coche tous les points puis envoie ta demande au créateur du site.'],attente:['Vérification en cours','Le créateur du site regarde ton profil, en général sous 48 h.'],oui:['Profil certifié','Ton badge apparaît sur ton profil et sur tes annonces.']}[u.certif||'non'];
+ return`<div class="card certbox ${esc(u.certif)}"><div class="cb-head">${SEAL}<div><h2 class="h">${st[0]}</h2><p class="small">${st[1]}</p></div></div>${u.certif==='oui'?'':`<ul class="crit">${L2.map(x=>`<li class="${x.ok?'ok':''}">${x.ok?CHECK:DOT}${esc(x.t)}</li>`).join('')}</ul>${has(u,'streamer')?`<p class="small">Ton code à mettre dans la bio de ta chaîne : <b>${vcode(u.id)}</b></p>`:''}`}${u.certif==='non'?`<button type="button" class="btn pri" data-act="certif"${ok?'':' disabled'}>Demander la certification</button>${ok?'':'<p class="small">Complète les points manquants.</p>'}`:''}</div>`}
+
+function verifyBox(){if(!AUTH||AUTH.emailVerified)return'';return`<div class="card" style="border-color:var(--c-sv)"><h2 class="h">${ic('mail')}Vérifie ton e-mail</h2><p>On t’a envoyé un lien à <b>${esc(AUTH.email)}</b>. Clique dessus, puis reviens ici. Regarde aussi dans les spams.</p><div class="row"><button type="button" class="btn pri sm" data-act="verified">J’ai cliqué sur le lien</button><button type="button" class="btn sm" data-act="resend">Renvoyer l’e-mail</button></div></div>`}
+
+function secBox(){return`<form id="f-sec" class="card form" novalidate><h2 class="h">${ic('lock')}Connexion et sécurité</h2><div class="facts"><div><dt>E-mail</dt><dd>${esc(AUTH.email)} ${AUTH.emailVerified?'<span class="cert">'+SEAL+'Vérifié</span>':''}</dd></div><div><dt>Ton identifiant (UID)</dt><dd style="display:flex;gap:8px;align-items:center"><code style="font-size:13px;overflow-wrap:anywhere">${esc(AUTH.uid)}</code><button type="button" class="icb" data-act="copyuid" aria-label="Copier mon identifiant">${ic('copy')}</button></dd></div></div><b>Changer de mot de passe</b>${pwField('sc-old','Mot de passe actuel','current-password',0)}${pwField('sc-new','Nouveau mot de passe','new-password',1)}${pwField('sc-new2','Confirme le nouveau mot de passe','new-password',0)}<p class="err" id="sec-err"></p><button class="btn pri" style="align-self:flex-start">Changer le mot de passe</button></form>`}
+
+function dangerBox(){return`<div class="card" style="border-color:var(--red)"><h2 class="h">Supprimer mon compte</h2><p>Ton profil, tes annonces et tes favoris seront effacés pour de bon.</p><button type="button" class="btn bad sm" data-act="delacc" style="align-self:flex-start">Supprimer mon compte</button></div>`}
+
+function vMoi(){if(AUTH&&!me())return vFinish();const u=me();if(!u)return gate('Ton profil','Crée ton profil pour apparaître dans les recherches des serveurs.');
+ const ann=S.annonces.filter(a=>a.by===u.id).sort((a,b)=>b.at-a.at);const p=pct(u);const favs=S.favs.map(byId).filter(pub);
+ return`<section class="wrap sec"><div class="hello">${avatar(u,'xl')}<div><h1>Salut ${esc(u.pseudo)}</h1><div class="pills" style="margin:6px 0 10px">${(u.roles||[]).map(r=>typeL(r)).join('')}${cert(u)}${OWNER?`<span class="feat">${ic('crown')}Admin</span>`:''}</div><div class="row"><a class="btn sm" href="#profil-${esc(u.id)}">Mon profil public</a><button type="button" class="btn sm" data-act="logout">Se déconnecter</button></div></div></div>
+ ${u.banned?`<div class="card" style="border-color:var(--red);margin-bottom:16px"><b style="color:var(--red)">Ton compte est suspendu.</b><p>Tu ne peux plus publier ni contacter. Écris à l’équipe pour en savoir plus.</p></div>`:''}
+ <div class="moi"><div class="side">${verifyBox()}<div class="card"><b>Profil complété à ${p} %</b><div class="meter"><i style="width:${p}%"></i></div><p class="small">${p<100?'Complète les champs du formulaire pour sortir en premier.':'Parfait, ton profil est complet.'}</p></div>${certBox(u)}
+ ${has(u,'streamer')?`<div class="card"><h2 class="h">Ton statut streamer</h2><label class="check"><input type="checkbox" id="quick-live"${isLive(u)?' checked':''}> Je suis en live maintenant</label><select id="quick-statut" aria-label="Statut streamer">${Object.entries(STATUT).map(([k,l])=>`<option value="${k}"${u.stream?.statut===k?' selected':''}>${l}</option>`).join('')}</select><p class="small">En live, tu remontes en premier chez les streamers pendant 6 h.</p></div>`:''}
+ ${has(u,'serveur')?`<div class="card"><div class="row" style="justify-content:space-between"><h2 class="h">Mes annonces</h2><a class="btn sm pri" href="#publier">+ Publier</a></div><div>${ann.length?ann.map(a=>`<div class="it"><span><b>${esc(a.titre)}</b><br><span class="small">${CHERCHE[a.cherche]}, ${ago(a.at)}</span></span><button type="button" class="btn sm" data-act="del" data-id="${esc(a.id)}">Supprimer</button></div>`).join(''):'<p class="small">Aucune annonce pour l’instant.</p>'}</div></div>`:''}
+ <div class="card"><h2 class="h">Mes favoris</h2><div>${favs.length?favs.map(f=>`<div class="it"><a class="who" href="#profil-${esc(f.id)}">${avatar(f,'s')}<span class="tx"><b>${esc(f.pseudo)}</b><small>${roleList(f)}</small></span></a>${favB(f.id)}</div>`).join(''):'<p class="small">Touche le cœur sur un serveur ou un profil pour le garder ici.</p>'}</div></div>
+ ${secBox()}${dangerBox()}
+ </div><form id="f-edit" class="card form" novalidate><h2 style="font:400 28px/1.1 Anton,Impact,sans-serif;text-transform:uppercase">Modifier mon profil</h2>${profileFields(u)}<p class="err" id="edit-err"></p><button class="btn pri">Enregistrer</button></form></div></section>`}
+
+function vPublier(){if(AUTH&&!me())return vFinish();const u=me();if(!u)return gate('Publie ton annonce','Crée d’abord le profil de ton serveur, c’est gratuit et ça prend deux minutes.');
+ if(u.banned)return`<section class="wrap sec narrow"><div class="card form"><h1>Compte suspendu</h1><p>Tu ne peux pas publier pour le moment.</p></div></section>`;
+ if(!has(u,'serveur'))return`<section class="wrap sec narrow"><div class="card form"><h1>Réservé aux serveurs</h1><p>Ajoute le rôle Serveur à ton profil pour publier des annonces de recrutement.</p><a class="btn pri" href="#moi" style="align-self:flex-start">Modifier mon profil</a></div></section>`;
+ const grp=(k,l,list,hid)=>`<fieldset class="field" data-c="${k}"${hid?' hidden':''}><legend>${l}</legend><div class="chips">${list.map(p=>chip('p-'+k,p,p)).join('')}</div></fieldset>`;
+ return`<section class="wrap sec narrow"><a class="back" href="#annonces">← Annonces</a><form id="f-annonce" class="card form" novalidate><h1>Nouvelle annonce</h1><p class="lead">Elle apparaîtra en haut de la liste, au nom de ${esc(u.pseudo)}.</p><fieldset class="field"><legend>Tu cherches</legend><div class="chips">${Object.entries(CHERCHE).map(([k,l],i)=>chip('cherche',k,l,i===0,'radio')).join('')}</div></fieldset><div class="field"><label for="an-titre">Titre</label><input id="an-titre" name="titre" maxlength="80" placeholder="Ex. On recrute 4 modérateurs pour l’ouverture"></div>${grp('joueurs','Profils recherchés',PJ,0)}${grp('staff','Postes',POSTES,1)}${grp('streamers','Plateformes',PLAT,1)}<div class="field"><label for="an-texte">Détails</label><textarea id="an-texte" name="texte" rows="5" maxlength="500" placeholder="Conditions, horaires, ce que tu offres en échange"></textarea></div><p class="err" id="an-err"></p><button class="btn pri">Publier l’annonce</button></form></section>`}
+
+/* ---------- messages ---------- */
+function threadsOf(list,selfId){const map={};for(const m of list){if(m.from!==selfId&&m.to!==selfId)continue;const o=m.from===selfId?m.to:m.from;(map[o]=map[o]||[]).push(m)}return Object.entries(map).map(([o,ms])=>({o,ms:ms.sort((a,b)=>a.at-b.at),last:ms[ms.length-1].at,un:ms.filter(m=>m.to===selfId&&!m.lu).length})).sort((a,b)=>b.last-a.last)}
+const ghost=id=>({id,pseudo:'Compte supprimé',roles:[]});
+function msgPanel(th,cur,self,actOpen,formId){
+ const list=th.length?th.map(t=>{const o=byId(t.o)||ghost(t.o);const lm=t.ms[t.ms.length-1];return`<button type="button" class="th${cur&&t.o===cur.o?' on':''}" data-act="${actOpen}" data-id="${esc(t.o)}">${avatar(o,'s')}<span class="tx"><b>${esc(o.pseudo)}</b><small>${lm.from===self?'Toi : ':''}${esc(lm.text)}</small></span>${t.un?'<i class="dot" aria-label="Non lu"></i>':''}</button>`}).join(''):'<p class="small" style="padding:8px">Aucune conversation pour l’instant.</p>';
+ let thread='<p class="small">Choisis une conversation.</p>';
+ if(cur){const real=byId(cur.o);const o=real||ghost(cur.o);thread=`<div class="row" style="justify-content:space-between"><button type="button" class="btn sm" data-act="back">← Retour</button>${o.system||!real?`<b>${esc(o.pseudo)}</b>`:`<a class="who" href="#profil-${esc(o.id)}">${avatar(o,'s')}<b>${esc(o.pseudo)} ${cert(o)}</b></a>`}</div><div class="bubbles" id="bubbles">${cur.ms.map(m=>`<div class="bub${m.from===self?' me':''}">${esc(m.text)}<time>${ago(m.at)}</time></div>`).join('')}</div>${real?`<form id="${formId}" class="reply" data-to="${esc(o.id)}"><textarea name="msg" rows="2" maxlength="600" placeholder="Ta réponse" aria-label="Ta réponse"></textarea><button class="btn pri">Envoyer</button></form>`:''}`}
+ return`<div class="mgrid${cur?' has-t':''}"><div class="card mlist">${list}</div><div class="card mthread">${thread}</div></div>`}
+function vMessages(){if(AUTH&&!me())return vFinish();const u=me();if(!u)return gate('Messages','Inscris-toi pour contacter les serveurs, joueurs et streamers.');
+ const th=threadsOf(S.messages,S.me);if(!th.some(t=>t.o==='equipe'))th.push({o:'equipe',ms:[{id:'w',from:'equipe',to:S.me,text:'Bienvenue sur Casting RP ! Complète ton profil puis demande ton badge Certifié depuis « Mon profil ». Les serveurs te contacteront ici. Une question ? Réponds à ce message.',at:u.at||Date.now(),lu:true}],last:u.at,un:0});
+ const cur=th.find(t=>t.o===T.thread);
+ return`<section class="wrap sec"><div class="sechead"><h1>Messages</h1></div>${msgPanel(th,cur,S.me,'thread','f-reply')}</section>`}
+
+/* ---------- admin (owner only) ---------- */
+function memberRow(u){return`<div class="arow"><a class="who" href="#profil-${esc(u.id)}">${avatar(u,'s')}<span class="tx"><b>${esc(u.pseudo)} ${cert(u)}${u.banned?'<span class="pill bad">Suspendu</span>':''}</b><small>${roleList(u)}, inscrit ${ago(u.at)}</small></span></a><div class="aact"><button type="button" class="btn sm${u.certif==='oui'?'':' ok'}" data-act="a-cert" data-id="${esc(u.id)}">${u.certif==='oui'?'Retirer le badge':'Certifier'}</button>${has(u,'serveur')?`<button type="button" class="btn sm" data-act="a-feat" data-id="${esc(u.id)}">${u.featured?'Retirer de la une':'À la une'}</button>`:''}<button type="button" class="btn sm" data-act="a-ban" data-id="${esc(u.id)}">${u.banned?'Réactiver':'Suspendre'}</button><button type="button" class="btn sm bad" data-act="a-del" data-id="${esc(u.id)}">Supprimer le profil</button></div></div>`}
+
+function repRow(r){const by=byId(r.by);let tgt='';if(r.kind==='user'){const u=byId(r.target);tgt=u?`<a class="who" href="#profil-${esc(u.id)}">${avatar(u,'s')}<span class="tx"><b>${esc(u.pseudo)}</b><small>Profil signalé</small></span></a>`:'<p class="small">Profil déjà supprimé.</p>'}else{const a=S.annonces.find(x=>x.id===r.target);tgt=a?`<div><b>${esc(a.titre)}</b><p class="small">Annonce de ${esc(byId(a.by)?.pseudo||'?')}</p></div>`:'<p class="small">Annonce déjà supprimée.</p>'}
+ return`<article class="card" style="border-color:var(--orange)"><div class="ptop"><span class="pill bad">${ic('flag')}${esc(r.reason)}</span><span class="small">${ago(r.at)}</span></div>${tgt}${r.note?`<p>« ${esc(r.note)} »</p>`:''}<p class="small">Signalé par ${esc(by?by.pseudo:'un membre')}</p><footer><button type="button" class="btn sm" data-act="a-rep" data-v="ok" data-id="${esc(r.id)}">Classer</button><button type="button" class="btn sm bad sp" data-act="a-rep" data-v="${r.kind==='user'?'ban':'del'}" data-id="${esc(r.id)}">${r.kind==='user'?'Suspendre le profil':'Supprimer l’annonce'}</button></footer></article>`}
+
+function vAdmin(){if(!OWNER)return`<section class="wrap sec narrow"><div class="card form"><h1>${ic('lock')}Accès réservé</h1><p>Cet espace est réservé au créateur du site.</p><a class="btn" href="#accueil" style="align-self:flex-start">Retour à l’accueil</a></div></section>`;
+ const users=S.users,pend=users.filter(u=>u.certif==='attente'),reps=S.reports.filter(r=>!r.done);const n=r=>users.filter(u=>has(u,r)).length;const tu=teamUnread();
+ const tabs=[['apercu','Aperçu'],['certifs','Certifications'+(pend.length?' ('+pend.length+')':'')],['boite','Boîte équipe'+(tu?' ('+tu+')':'')],['membres','Membres'],['annonces','Annonces'],['signalements','Signalements'+(reps.length?' ('+reps.length+')':'')],['site','Site']];
+ let body='';
+ const certRow=u=>`<article class="card"><a class="who" href="#profil-${esc(u.id)}">${avatar(u)}<span class="tx"><b>${esc(u.pseudo)}</b><small>${roleList(u)}, demandé ${ago(u.certifAt||u.at)}</small></span></a><ul class="crit">${crit(u).map(x=>`<li class="${x.ok?'ok':''}">${x.ok?CHECK:DOT}${esc(x.t)}</li>`).join('')}</ul><p class="small"><b>À vérifier toi-même :</b> ${manual(u)}.</p><p class="small">Discord : <b>${esc(u.discord)}</b>${safeUrl(u.stream?.lien)?` · <a href="${esc(u.stream.lien)}" target="_blank" rel="noopener nofollow">chaîne</a>`:''}</p><div class="field"><label for="rs-${esc(u.id)}">Motif si tu refuses</label><select id="rs-${esc(u.id)}"><option>Informations incomplètes</option><option>Impossible de vérifier le Discord ou le serveur</option><option>Code CRP absent de la chaîne</option><option>Profil suspect</option></select></div><footer><button type="button" class="btn sm bad" data-act="a-refuse" data-id="${esc(u.id)}">Refuser</button><button type="button" class="btn sm ok sp" data-act="a-cert" data-id="${esc(u.id)}">Certifier</button></footer></article>`;
+ if(T.adm==='apercu')body=`<div class="kpis"><div class="${pend.length?'hot':''}"><b>${pend.length}</b><span>badges à valider</span></div><div class="${reps.length?'hot':''}"><b>${reps.length}</b><span>signalements</span></div><div class="${tu?'hot':''}"><b>${tu}</b><span>messages pour l’équipe</span></div><div><b>${users.length}</b><span>membres</span></div><div><b>${n('serveur')}</b><span>serveurs</span></div><div><b>${n('joueur')}</b><span>joueurs</span></div><div><b>${n('staff')}</b><span>staff</span></div><div><b>${n('streamer')}</b><span>streamers</span></div><div><b>${S.annonces.length}</b><span>annonces</span></div><div><b>${users.filter(u=>u.certif==='oui').length}</b><span>certifiés</span></div></div><div class="sechead"><h2>À faire</h2></div><div class="grid">${pend.length||reps.length?(pend.slice(0,3).map(certRow).join('')+reps.slice(0,3).map(repRow).join('')):'<div class="empty">Rien à traiter, tout est propre.</div>'}</div>`;
+ if(T.adm==='certifs'){const done=users.filter(u=>u.certif==='oui');body=`<div class="grid">${pend.length?pend.map(certRow).join(''):'<div class="empty">Aucune demande en attente.</div>'}</div><div class="sechead" style="margin-top:28px"><h2>Déjà certifiés (${done.length})</h2></div><div class="card">${done.map(u=>`<div class="arow"><a class="who" href="#profil-${esc(u.id)}">${avatar(u,'s')}<span class="tx"><b>${esc(u.pseudo)} ${cert(u)}</b><small>${roleList(u)}</small></span></a><button type="button" class="btn sm" data-act="a-cert" data-id="${esc(u.id)}">Retirer le badge</button></div>`).join('')||'<p class="small">Personne pour l’instant.</p>'}</div>`}
+ if(T.adm==='boite'){const th=threadsOf(S.team,'equipe');const cur=th.find(t=>t.o===T.tthread);body=`<p class="small" style="margin-bottom:12px">Les messages envoyés à « Équipe Casting RP ». Tes réponses partent au nom de l’équipe.</p>${msgPanel(th,cur,'equipe','tthread','f-treply')}`}
+ if(T.adm==='membres'){const q=T.admq.toLowerCase();const list=users.filter(u=>!q||u.pseudo.toLowerCase().includes(q)).sort((a,b)=>(b.at||0)-(a.at||0));body=`<input class="search" id="admq" type="search" placeholder="Chercher un membre" value="${esc(T.admq)}" aria-label="Chercher un membre" style="margin-bottom:12px"><div class="card" id="admlist">${list.map(memberRow).join('')||'<p class="small">Aucun membre.</p>'}</div><p class="small" style="margin-top:10px">« Supprimer le profil » efface son profil et ses annonces. Pour l’empêcher de revenir, préfère « Suspendre ».</p>`}
+ if(T.adm==='annonces')body=`<div class="card">${S.annonces.slice().sort((a,b)=>b.at-a.at).map(a=>{const s=byId(a.by)||{pseudo:'?'};return`<div class="arow"><span><b>${esc(a.titre)}</b><br><span class="small">${esc(s.pseudo)}, cherche ${(CHERCHE[a.cherche]||'').toLowerCase()}, ${ago(a.at)}</span> ${a.featured?`<span class="feat">${ic('star')}À la une</span>`:''}</span><div class="aact"><button type="button" class="btn sm" data-act="a-annfeat" data-id="${esc(a.id)}">${a.featured?'Retirer de la une':'Mettre à la une'}</button><button type="button" class="btn sm bad" data-act="a-anndel" data-id="${esc(a.id)}">Supprimer</button></div></div>`}).join('')||'<p class="small">Aucune annonce.</p>'}</div>`;
+ if(T.adm==='signalements'){const old=S.reports.filter(r=>r.done);body=`<div class="grid">${reps.length?reps.map(repRow).join(''):'<div class="empty">Aucun signalement ouvert.</div>'}</div>${old.length?`<p class="small" style="margin-top:16px">${pl(old.length,'signalement traité','signalements traités')}.</p>`:''}`}
+ if(T.adm==='site')body=`<div class="grid"><form id="f-site" class="card form"><h2 class="h">Bandeau d’annonce</h2><p class="small">Un message affiché en haut de toutes les pages.</p><div class="field"><label for="st-ban">Texte</label><input id="st-ban" name="banner" maxlength="140" value="${esc(S.site.banner)}" placeholder="Ex. Nouveau : le test pour trouver ton serveur est en ligne"></div><label class="check"><input type="checkbox" name="on"${S.site.bannerOn?' checked':''}> Afficher le bandeau</label><button class="btn pri" style="align-self:flex-start">Enregistrer</button></form><form id="f-bc" class="card form"><h2 class="h">Message à tous les membres</h2><p class="small">Envoyé dans la messagerie de chaque membre, signé « Équipe Casting RP ».</p><div class="field"><label for="bc-msg">Message</label><textarea id="bc-msg" name="msg" rows="4" maxlength="600"></textarea></div><p class="err" id="bc-err"></p><button class="btn pri" style="align-self:flex-start">Envoyer à ${pl(users.length,'membre','membres')}</button></form></div>`;
+ return`<section class="wrap sec"><div class="sechead"><div><h1>${ic('crown')}Administration</h1><p>Visible uniquement par toi, le créateur du site.</p></div></div><div class="frow" style="margin-bottom:18px">${tabs.map(([k,l])=>`<button type="button" class="fchip" data-act="adm" data-v="${k}" aria-pressed="${T.adm===k}">${l}</button>`).join('')}</div>${body}</section>`}
+
+/* ---------- render ---------- */
+const loading=()=>`<section class="wrap sec"><div class="empty">Chargement…</div></section>`;
+function render(){parse();const key=R.route+'|'+R.param;
+ if(key!==last){resetF();if(R.route==='annonces'&&R.param)F.cherche=R.param;if(R.route!=='messages')T.thread=null;last=key}
+ dirty=false;pending=false;renderTop();const r=R.route;let h='';
+ const ready=S.ready.users&&S.ready.annonces&&S.ready.auth;
+ if(!ready&&!['guide','legal'].includes(r))h=S.loadErr?`<section class="wrap sec narrow"><div class="card form"><h1>Oups</h1><p>${esc(S.loadErr)}</p><button type="button" class="btn pri" onclick="location.reload()" style="align-self:flex-start">Recharger</button></div></section>`:loading();
+ else if(r==='accueil')h=vHome();
+ else if(['annonces','serveurs','joueurs','staff','streamers'].includes(r))h=vList(r);
+ else if(r==='profil')h=vProfil(R.param);
+ else if(r==='trouver')h=vTrouver();
+ else if(r==='guide')h=vGuide();
+ else if(r==='legal')h=vLegal();
+ else if(r==='inscription')h=vInscription();
+ else if(r==='moi')h=vMoi();
+ else if(r==='publier')h=vPublier();
+ else if(r==='messages')h=vMessages();
+ else if(r==='admin')h=vAdmin();
+ $('#main').innerHTML=h;renderList();
+ const b=$('#bubbles');if(b)b.scrollTop=b.scrollHeight;
+ markRead()}
+const busy=()=>!!$('#sheet .sheet')||dirty;
+function refresh(){if(busy()){pending=true;renderTop();return}render()}
+
+let tt;const toast=t=>{const el=$('#toast');el.textContent=t;el.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>el.classList.remove('on'),3000)};
+const openSheet=h=>{$('#sheet').innerHTML=`<div class="sheet-bg" data-bg="1"><div class="sheet" role="dialog" aria-modal="true">${h}</div></div>`;const f=$('#sheet input,#sheet textarea,#sheet a,#sheet button');if(f)f.focus()};
+const closeSheet=()=>{$('#sheet').innerHTML='';if(pending)render()};
+const needAccount=t=>openSheet(`<h2>${t}</h2><p>Deux minutes, et ton profil devient visible par les serveurs.</p><div class="row"><a class="btn pri" href="#inscription" data-act="close">Créer mon profil</a><button type="button" class="btn" data-act="close">Plus tard</button></div>`);
+const busyBtn=(f,on)=>{const b=f?.querySelector('button.pri');if(b){b.disabled=on;if(on){b.dataset.t=b.textContent;b.textContent='Un instant…'}else if(b.dataset.t)b.textContent=b.dataset.t}};
+
+/* ---------- Firestore writes ---------- */
+const userDoc=uid=>doc(db,'users',uid);
+function profileData(o){return{pseudo:o.pseudo,pseudoLower:o.pseudo.toLowerCase(),discord:o.discord,bio:o.bio,roles:o.roles,srv:o.srv,joueur:o.joueur,staff:o.staff,stream:o.stream}}
+async function createProfile(uid,o){const pl=o.pseudo.toLowerCase();
+ if((await getDoc(doc(db,'pseudos',pl))).exists())throw{code:'pseudo-pris'};
+ const b=writeBatch(db);b.set(doc(db,'pseudos',pl),{uid});b.set(userDoc(uid),{...profileData(o),certif:'non',featured:false,banned:false,at:Date.now()});await b.commit()}
+async function sendMsg(from,to,text){await setDoc(newId('messages'),{from,to,participants:[from,to],text,at:Date.now(),lu:false})}
+let marking=false;
+async function markRead(){if(marking)return;let ids=[];
+ if(R.route==='messages'&&T.thread&&S.me)ids=S.messages.filter(m=>m.from===T.thread&&m.to===S.me&&!m.lu).map(m=>m.id);
+ if(R.route==='admin'&&T.adm==='boite'&&T.tthread&&OWNER)ids=S.team.filter(m=>m.from===T.tthread&&m.to==='equipe'&&!m.lu).map(m=>m.id);
+ if(!ids.length)return;marking=true;try{const b=writeBatch(db);ids.forEach(id=>b.update(doc(db,'messages',id),{lu:true}));await b.commit()}catch(e){console.warn(e)}marking=false}
+
+function contact(to,ref){const u=byId(to);if(!u)return;
+ if(!AUTH)return needAccount('Inscris-toi pour contacter '+esc(u.pseudo));
+ if(!me())return go('moi');
+ if(me().banned)return toast('Ton compte est suspendu.');
+ if(u.id===S.me)return toast('C’est ton propre profil.');
+ const a=ref?S.annonces.find(x=>x.id===ref):null;const pre=a?`Salut, ton annonce « ${a.titre} » m’intéresse. `:`Salut ${u.pseudo}, `;
+ openSheet(`<h2>Contacter ${esc(u.pseudo)}</h2>${u.discord?`<p class="small">Son Discord : <b>${esc(u.discord)}</b></p>`:''}<form id="f-contact" data-to="${esc(u.id)}" class="form" style="display:flex;flex-direction:column"><div class="field"><label for="ct-msg">Ton message</label><textarea id="ct-msg" name="msg" rows="5" maxlength="600">${esc(pre)}</textarea></div><p class="err" id="ct-err"></p><div class="row"><button class="btn pri">Envoyer</button><button type="button" class="btn" data-act="close">Annuler</button></div><p class="note">Il verra ton pseudo et pourra ouvrir ton profil.</p></form>`);
+ const t=$('#ct-msg');if(t){t.focus();t.setSelectionRange(t.value.length,t.value.length)}}
+
+function reportSheet(kind,id){if(!AUTH)return needAccount('Inscris-toi pour signaler');
+ openSheet(`<h2>Signaler</h2><form id="f-report" data-kind="${esc(kind)}" data-id="${esc(id)}" class="form" style="display:flex;flex-direction:column"><fieldset class="field"><legend>Pourquoi ?</legend><div class="chips">${REASONS.map((r,i)=>chip('reason',r,r,i===0,'radio')).join('')}</div></fieldset><div class="field"><label for="rp-note">Détails (facultatif)</label><textarea id="rp-note" name="note" rows="3" maxlength="300"></textarea></div><div class="row"><button class="btn pri">Envoyer le signalement</button><button type="button" class="btn" data-act="close">Annuler</button></div><p class="note">Le créateur du site reçoit ton signalement et décide de la suite.</p></form>`)}
+
+function sure(b,label){if(b.dataset.sure)return true;b.dataset.sure='1';b.textContent=label||'Confirmer';return false}
+const run=async(fn,okMsg)=>{try{await fn();if(okMsg)toast(okMsg)}catch(e){console.warn(e);toast(errMsg(e))}};
+
+document.addEventListener('click',async e=>{
+ if(e.target.dataset&&e.target.dataset.bg){closeSheet();return}
+ const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act,id=b.dataset.id;
+ if(a==='close'){closeSheet();return}
+ if(a==='eye'){const inp=document.getElementById(b.dataset.for);if(!inp)return;const show=inp.type==='password';inp.type=show?'text':'password';b.innerHTML=ic(show?'eyeOff':'eye');b.setAttribute('aria-label',show?'Masquer le mot de passe':'Afficher le mot de passe');return}
+ if(a==='forgot')return openSheet(`<h2>Mot de passe oublié</h2><form id="f-forgot" class="form" style="display:flex;flex-direction:column"><p>Entre ton e-mail : tu recevras un lien pour choisir un nouveau mot de passe.</p><div class="field"><label for="fg-mail">E-mail</label><input id="fg-mail" name="mail" type="email" autocomplete="email" value="${esc($('#lg-mail')?.value||'')}"></div><p class="err" id="fg-err"></p><div class="row"><button class="btn pri">Envoyer le lien</button><button type="button" class="btn" data-act="close">Annuler</button></div></form>`);
+ if(a==='contact')return contact(b.dataset.to,b.dataset.ref);
+ if(a==='report')return reportSheet(b.dataset.kind,id);
+ if(a==='f'){F[b.dataset.k]=b.dataset.v;return render()}
+ if(a==='ftag'){const v=b.dataset.v;F.tags=F.tags.includes(v)?F.tags.filter(x=>x!==v):[...F.tags,v];return render()}
+ if(a==='fcert'){F.certif=!F.certif;return render()}
+ if(a==='q'){Q[b.dataset.k]=Q[b.dataset.k]===b.dataset.v?'':b.dataset.v;return render()}
+ if(a==='qreset'){Object.keys(Q).forEach(k=>Q[k]='');return render()}
+ if(a==='car'){const el=document.getElementById(id);if(el)el.scrollBy({left:(+b.dataset.d)*el.clientWidth*.85,behavior:'smooth'});return}
+ if(a==='auth'){T.auth=b.dataset.v;if(b.dataset.go){e.preventDefault();return go('inscription')}return render()}
+ if(a==='fav'){if(!AUTH)return needAccount('Inscris-toi pour garder tes favoris');const nf=S.favs.includes(id)?S.favs.filter(x=>x!==id):[...S.favs,id].slice(-200);return run(()=>setDoc(doc(db,'priv',S.me),{favs:nf}),nf.includes(id)?'Ajouté à tes favoris.':'Retiré de tes favoris.')}
+ if(a==='logout'){await signOut(auth);toast('Tu es déconnecté.');return go('accueil')}
+ if(a==='copyuid'){try{await navigator.clipboard.writeText(AUTH.uid);toast('Identifiant copié.')}catch(err){toast('Copie impossible : sélectionne-le à la main.')}return}
+ if(a==='resend')return run(()=>sendEmailVerification(auth.currentUser),'E-mail renvoyé à '+AUTH.email+'.');
+ if(a==='verified'){try{await auth.currentUser.reload();await auth.currentUser.getIdToken(true);AUTH=auth.currentUser}catch(err){}toast(AUTH.emailVerified?'E-mail vérifié, merci !':'Pas encore vérifié : clique sur le lien dans l’e-mail.');return render()}
+ if(a==='certif'){const u=me();if(!u||!crit(u).every(x=>x.ok))return;try{await auth.currentUser.reload();await auth.currentUser.getIdToken(true);AUTH=auth.currentUser}catch(err){}if(!AUTH.emailVerified)return toast('Vérifie d’abord ton e-mail.');return run(()=>updateDoc(userDoc(u.id),{certif:'attente',certifAt:Date.now()}),'Demande envoyée au créateur du site.')}
+ if(a==='del'){if(!sure(b))return;return run(()=>deleteDoc(doc(db,'annonces',id)),'Annonce supprimée.')}
+ if(a==='thread'){T.thread=id;return render()}
+ if(a==='tthread'){T.tthread=id;return render()}
+ if(a==='back'){T.thread=null;T.tthread=null;return render()}
+ if(a==='adm'){T.adm=b.dataset.v;return render()}
+ if(a==='delacc')return openSheet(`<h2>Supprimer mon compte</h2><form id="f-delacc" class="form" style="display:flex;flex-direction:column"><p>C’est définitif : ton profil, tes annonces et tes favoris seront effacés.</p>${pwField('da-pw','Ton mot de passe pour confirmer','current-password',0)}<p class="err" id="da-err"></p><div class="row"><button class="btn pri" style="background:var(--red);border-color:var(--red);color:#fff">Supprimer définitivement</button><button type="button" class="btn" data-act="close">Annuler</button></div></form>`);
+ if(a.startsWith('a-')){if(!OWNER)return;const u=byId(id);
+  if(a==='a-cert'&&u){const on=u.certif!=='oui';return run(async()=>{const bt=writeBatch(db);bt.update(userDoc(u.id),{certif:on?'oui':'non'});bt.set(newId('messages'),{from:'equipe',to:u.id,participants:['equipe',u.id],text:on?'Bonne nouvelle : ton profil est certifié. Le badge vert apparaît maintenant partout.':'Ton badge Certifié a été retiré. Réponds à ce message si tu penses que c’est une erreur.',at:Date.now(),lu:false});await bt.commit()},on?u.pseudo+' est certifié.':'Badge retiré.')}
+  if(a==='a-refuse'&&u){const sel=document.getElementById('rs-'+id);return run(async()=>{const bt=writeBatch(db);bt.update(userDoc(u.id),{certif:'non'});bt.set(newId('messages'),{from:'equipe',to:u.id,participants:['equipe',u.id],text:'Ta demande de badge n’a pas été acceptée. Motif : '+(sel?sel.value:'informations incomplètes')+'. Corrige ton profil et refais une demande.',at:Date.now(),lu:false});await bt.commit()},'Demande refusée.')}
+  if(a==='a-feat'&&u)return run(()=>updateDoc(userDoc(u.id),{featured:!u.featured}),u.featured?'Retiré de la une.':u.pseudo+' est à la une.');
+  if(a==='a-ban'&&u){const on=!u.banned;return run(async()=>{const bt=writeBatch(db);bt.update(userDoc(u.id),{banned:on});bt.set(newId('messages'),{from:'equipe',to:u.id,participants:['equipe',u.id],text:on?'Ton compte a été suspendu par l’équipe. Réponds à ce message si tu veux en parler.':'Ton compte est réactivé, bon retour !',at:Date.now(),lu:false});await bt.commit()},on?u.pseudo+' est suspendu.':u.pseudo+' est réactivé.')}
+  if(a==='a-del'&&u){if(!sure(b,'Confirmer'))return;return run(async()=>{const bt=writeBatch(db);bt.delete(userDoc(u.id));if(u.pseudoLower)bt.delete(doc(db,'pseudos',u.pseudoLower));S.annonces.filter(x=>x.by===u.id).forEach(x=>bt.delete(doc(db,'annonces',x.id)));await bt.commit()},'Profil supprimé.')}
+  if(a==='a-annfeat'){const x=S.annonces.find(x=>x.id===id);if(x)return run(()=>updateDoc(doc(db,'annonces',id),{featured:!x.featured}),x.featured?'Retirée de la une.':'Annonce à la une.')}
+  if(a==='a-anndel'){if(!sure(b))return;return run(()=>deleteDoc(doc(db,'annonces',id)),'Annonce supprimée.')}
+  if(a==='a-rep'){const r=S.reports.find(x=>x.id===id);if(!r)return;const v=b.dataset.v;return run(async()=>{const bt=writeBatch(db);if(v==='ban'&&byId(r.target))bt.update(userDoc(r.target),{banned:true});if(v==='del'&&S.annonces.some(x=>x.id===r.target))bt.delete(doc(db,'annonces',r.target));bt.update(doc(db,'reports',r.id),{done:true});await bt.commit()},v==='ok'?'Signalement classé.':v==='ban'?'Profil suspendu.':'Annonce supprimée.')}
+ }
+});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeSheet();if(e.target.classList?.contains('car')&&(e.key==='ArrowRight'||e.key==='ArrowLeft')){e.preventDefault();e.target.scrollBy({left:(e.key==='ArrowRight'?1:-1)*e.target.clientWidth*.85,behavior:'smooth'})}});
+document.addEventListener('input',e=>{const t=e.target;
+ if(t.id==='q'){F.q=t.value;renderList();return}
+ if(t.id==='admq'){T.admq=t.value;const q=t.value.toLowerCase();const el=$('#admlist');if(el)el.innerHTML=S.users.filter(u=>!q||u.pseudo.toLowerCase().includes(q)).sort((a,b)=>(b.at||0)-(a.at||0)).map(memberRow).join('')||'<p class="small">Aucun membre.</p>';return}
+ if(t.closest('#main form'))dirty=true;
+ if(t.id==='pw1'||t.id==='sc-new'){const m=document.getElementById(t.id+'-m');if(m){const sc=pwScore(t.value),i=m.querySelector('i');i.style.width=(t.value?Math.max(12,sc*25):0)+'%';i.style.background=PWC[sc];m.querySelector('.small').textContent=t.value?PWL[sc]:PWH}}});
+document.addEventListener('change',e=>{const t=e.target,f=t.form;
+ if(t.closest&&t.closest('#main form')&&!['quick-live','quick-statut'].includes(t.id))dirty=true;
+ if(t.name==='roles'&&f){const r=new FormData(f).getAll('roles');f.querySelectorAll('[data-sec]').forEach(s=>s.hidden=!r.includes(s.dataset.sec))}
+ if(t.name==='cherche'&&f){f.querySelectorAll('[data-c]').forEach(s=>s.hidden=s.dataset.c!==t.value)}
+ if(t.id==='quick-statut'){const u=me();if(u)run(()=>updateDoc(userDoc(u.id),{stream:{...(u.stream||{}),statut:t.value}}),'Statut mis à jour.')}
+ if(t.id==='quick-live'){const u=me();if(u)run(()=>updateDoc(userDoc(u.id),{stream:{...(u.stream||{}),live:t.checked,liveAt:Date.now()}}),t.checked?'Tu es en live : tu remontes en premier.':'Live terminé.')}
+});
+
+document.addEventListener('submit',async e=>{const f=e.target;e.preventDefault();if(f.dataset.busy)return;f.dataset.busy='1';busyBtn(f,true);
+ try{await onSubmit(f)}catch(err){console.warn(err)}finally{delete f.dataset.busy;busyBtn(f,false)}});
+
+async function onSubmit(f){const d=new FormData(f);const g=k=>String(d.get(k)||'');
+ if(f.id==='f-new'){const el=$('#new-err');const o=readProfile(f);const mail=g('mail').trim().toLowerCase(),p1=g('pw1'),p2=g('pw2');
+  const err=checkProfile(o,null)||checkMail(mail)||checkPw(p1,p2)||($('#pf-charte').checked?'':'Accepte la charte pour continuer.');if(err){el.textContent=err;return}
+  try{if((await getDoc(doc(db,'pseudos',o.pseudo.toLowerCase()))).exists()){el.textContent='Ce pseudo est déjà pris.';return}}catch(e){}
+  let cred;try{cred=await createUserWithEmailAndPassword(auth,mail,p1)}catch(e){el.textContent=errMsg(e);return}
+  try{await createProfile(cred.user.uid,o)}catch(e){console.warn(e);dirty=false;toast(e.code==='pseudo-pris'?'Ce pseudo vient d’être pris, choisis-en un autre.':'Compte créé, mais le profil n’a pas pu être enregistré. Termine-le.');return go('moi')}
+  try{await sendEmailVerification(cred.user)}catch(e){}
+  dirty=false;toast('Profil créé, bienvenue '+o.pseudo+' ! Vérifie ton e-mail.');return go('moi')}
+ if(f.id==='f-finish'){const el=$('#fin-err');const o=readProfile(f);const err=checkProfile(o,null);if(err){el.textContent=err;return}
+  try{await createProfile(AUTH.uid,o)}catch(e){el.textContent=e.code==='pseudo-pris'?'Ce pseudo est déjà pris.':errMsg(e);return}
+  dirty=false;toast('Profil créé, bienvenue '+o.pseudo+' !');return render()}
+ if(f.id==='f-login'){const el=$('#lg-err');try{await signInWithEmailAndPassword(auth,g('mail').trim(),g('lg-pw'))}catch(e){el.textContent=errMsg(e);return}dirty=false;toast('Content de te revoir !');return go('moi')}
+ if(f.id==='f-forgot'){const mail=g('mail').trim();if(checkMail(mail)){$('#fg-err').textContent=checkMail(mail);return}try{await sendPasswordResetEmail(auth,mail)}catch(e){if(e?.code!=='auth/user-not-found'){$('#fg-err').textContent=errMsg(e);return}}closeSheet();return toast('Si un compte existe avec cet e-mail, un lien vient de partir.')}
+ if(f.id==='f-edit'){const u=me();if(!u)return;const el=$('#edit-err');const o=readProfile(f,u);const err=checkProfile(o,u.id);if(err){el.textContent=err;return}
+  const nl=o.pseudo.toLowerCase();
+  try{if(nl!==u.pseudoLower){if((await getDoc(doc(db,'pseudos',nl))).exists()){el.textContent='Ce pseudo est déjà pris.';return}const bt=writeBatch(db);bt.set(doc(db,'pseudos',nl),{uid:u.id});if(u.pseudoLower)bt.delete(doc(db,'pseudos',u.pseudoLower));bt.update(userDoc(u.id),profileData(o));await bt.commit()}else await updateDoc(userDoc(u.id),profileData(o))}catch(e){el.textContent=errMsg(e);return}
+  dirty=false;toast('Profil enregistré.');return render()}
+ if(f.id==='f-sec'){const el=$('#sec-err');const old=g('sc-old'),n1=g('sc-new'),n2=g('sc-new2');const e2=checkPw(n1,n2);if(e2){el.textContent=e2;return}
+  try{await reauthenticateWithCredential(auth.currentUser,EmailAuthProvider.credential(AUTH.email,old));await updatePassword(auth.currentUser,n1)}catch(e){el.textContent=errMsg(e);return}
+  dirty=false;toast('Mot de passe changé.');return render()}
+ if(f.id==='f-delacc'){const el=$('#da-err');const u=me();
+  try{await reauthenticateWithCredential(auth.currentUser,EmailAuthProvider.credential(AUTH.email,g('da-pw')))}catch(e){el.textContent=errMsg(e);return}
+  try{const bt=writeBatch(db);if(u){S.annonces.filter(x=>x.by===u.id).forEach(x=>bt.delete(doc(db,'annonces',x.id)));if(u.pseudoLower)bt.delete(doc(db,'pseudos',u.pseudoLower));bt.delete(userDoc(u.id))}bt.delete(doc(db,'priv',AUTH.uid));await bt.commit();await deleteUser(auth.currentUser)}catch(e){el.textContent=errMsg(e);return}
+  closeSheet();toast('Ton compte est supprimé. À bientôt !');return go('accueil')}
+ if(f.id==='f-annonce'){const u=me();const cherche=g('cherche')||'joueurs';const titre=g('titre').trim(),texte=g('texte').trim();const el=$('#an-err');
+  if(titre.length<8){el.textContent='Donne un titre un peu plus parlant (8 caractères minimum).';return}
+  if(texte.length<20){el.textContent='Ajoute quelques détails (20 caractères minimum).';return}
+  try{await setDoc(newId('annonces'),{by:u.id,cherche,titre:titre.slice(0,80),texte:texte.slice(0,500),postes:d.getAll('p-'+cherche).map(String).slice(0,10),at:Date.now(),featured:false})}catch(e){el.textContent=errMsg(e);return}
+  dirty=false;toast('Annonce publiée.');return go('annonces')}
+ if(f.id==='f-contact'){const text=g('msg').trim();if(text.length<10){$('#ct-err').textContent='Écris au moins une phrase.';return}
+  try{await sendMsg(S.me,f.dataset.to,text.slice(0,600))}catch(e){$('#ct-err').textContent=errMsg(e);return}
+  closeSheet();const u=byId(f.dataset.to);return toast('Message envoyé à '+(u?u.pseudo:'ce profil')+'.')}
+ if(f.id==='f-reply'||f.id==='f-treply'){const text=g('msg').trim();if(!text)return;const from=f.id==='f-treply'?'equipe':S.me;
+  try{await sendMsg(from,f.dataset.to,text.slice(0,600))}catch(e){toast(errMsg(e));return}dirty=false;return render()}
+ if(f.id==='f-report'){try{await setDoc(newId('reports'),{by:S.me,kind:f.dataset.kind,target:f.dataset.id,reason:g('reason')||'Autre',note:g('note').trim().slice(0,300),at:Date.now(),done:false})}catch(e){toast(errMsg(e));return}closeSheet();return toast('Signalement envoyé, merci.')}
+ if(f.id==='f-site'){if(!OWNER)return;try{await setDoc(doc(db,'site','config'),{banner:g('banner').trim().slice(0,140),bannerOn:d.has('on')})}catch(e){toast(errMsg(e));return}dirty=false;toast('Bandeau enregistré.');return render()}
+ if(f.id==='f-bc'){if(!OWNER)return;const text=g('msg').trim();if(text.length<5){$('#bc-err').textContent='Écris ton message.';return}
+  try{const ids=S.users.map(u=>u.id);for(let i=0;i<ids.length;i+=400){const bt=writeBatch(db);ids.slice(i,i+400).forEach(uid=>bt.set(newId('messages'),{from:'equipe',to:uid,participants:['equipe',uid],text:text.slice(0,600),at:Date.now(),lu:false}));await bt.commit()}}catch(e){$('#bc-err').textContent=errMsg(e);return}
+  dirty=false;toast('Message envoyé à '+pl(S.users.length,'membre','membres')+'.');return render()}
+}
+
+/* ---------- live data ---------- */
+const loadFail=e=>{console.warn(e);S.loadErr=e?.code==='permission-denied'?'Le site n’arrive pas à lire les données. Les règles de sécurité Firebase ne sont peut-être pas encore en place.':'Le site n’arrive pas à se connecter. Vérifie ta connexion internet.';render()};
+onSnapshot(collection(db,'users'),s=>{S.users=s.docs.map(x=>({id:x.id,...x.data()}));S.ready.users=true;S.loadErr='';refresh()},loadFail);
+onSnapshot(collection(db,'annonces'),s=>{S.annonces=s.docs.map(x=>({id:x.id,...x.data()}));S.ready.annonces=true;refresh()},loadFail);
+onSnapshot(doc(db,'site','config'),s=>{S.site=s.exists()?{banner:'',bannerOn:false,...s.data()}:{banner:'',bannerOn:false};refresh()},e=>console.warn(e));
+let unsubs=[];
+onAuthStateChanged(auth,u=>{unsubs.forEach(f=>f());unsubs=[];AUTH=u;S.me=u?u.uid:null;S.messages=[];S.favs=[];S.team=[];S.reports=[];T.thread=null;OWNER=!!u&&ADMINS.includes(u.uid);
+ if(u){unsubs.push(onSnapshot(query(collection(db,'messages'),where('participants','array-contains',u.uid)),s=>{S.messages=s.docs.map(x=>({id:x.id,...x.data()}));refresh()},e=>console.warn(e)));
+  unsubs.push(onSnapshot(doc(db,'priv',u.uid),s=>{S.favs=s.exists()?(s.data().favs||[]):[];refresh()},e=>console.warn(e)));
+  if(OWNER){unsubs.push(onSnapshot(collection(db,'reports'),s=>{S.reports=s.docs.map(x=>({id:x.id,...x.data()}));refresh()},e=>console.warn(e)));
+   unsubs.push(onSnapshot(query(collection(db,'messages'),where('participants','array-contains','equipe')),s=>{S.team=s.docs.map(x=>({id:x.id,...x.data()}));refresh()},e=>console.warn(e)))}}
+ S.ready.auth=true;dirty=false;render()});
+addEventListener('hashchange',()=>{$('#sheet').innerHTML='';render();scrollTo(0,0)});
+window.__crpStarted=true;
+render();
