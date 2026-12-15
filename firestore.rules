@@ -38,12 +38,15 @@ service cloud.firestore {
 
     // ---- Profils publics ----
     function profileOk(d) {
-      return d.keys().hasOnly(['pseudo','pseudoLower','discord','bio','roles','srv','joueur','staff','stream','certif','certifAt','featured','banned','at'])
+      return d.keys().hasOnly(['pseudo','pseudoLower','discord','bio','roles','srv','joueur','staff','stream','certif','certifAt','featured','banned','at','img','seen'])
         && str(d.pseudo, 24) && d.pseudo.size() >= 3
         && d.pseudoLower == d.pseudo.lower()
         && getAfter(/databases/$(database)/documents/pseudos/$(d.pseudoLower)).data.uid == request.auth.uid
         && str(d.discord, 60) && str(d.bio, 300)
-        && d.roles is list && d.roles.size() >= 1 && d.roles.size() <= 4;
+        && d.roles is list && d.roles.size() >= 1 && d.roles.size() <= 4
+        && (!('img' in d) || (d.img is string && d.img.size() <= 40000
+            && (d.img == '' || d.img.matches('data:image/(jpeg|webp);base64,[A-Za-z0-9+/=]+'))))
+        && (!('seen' in d) || d.seen is number);
     }
 
     match /users/{uid} {
@@ -61,6 +64,8 @@ service cloud.firestore {
             && resource.data.banned != true
             && profileOk(request.resource.data)
             && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['featured','banned','at'])
+            && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['seen'])
+                || nowOk(request.resource.data.seen))
             && (request.resource.data.certif == resource.data.certif
                 || (resource.data.certif == 'non'
                     && request.resource.data.certif == 'attente'
@@ -82,7 +87,13 @@ service cloud.firestore {
         && request.resource.data.postes is list && request.resource.data.postes.size() <= 10
         && request.resource.data.featured == false
         && nowOk(request.resource.data.at);
-      allow update: if isAdmin();
+      // l'admin peut tout changer ; l'auteur peut seulement remonter son annonce (une fois toutes les 20 h)
+      allow update: if isAdmin()
+        || (signedIn() && notBanned()
+            && resource.data.by == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['at'])
+            && nowOk(request.resource.data.at)
+            && request.resource.data.at > resource.data.at + 72000000);
       allow delete: if signedIn() && (resource.data.by == request.auth.uid || isAdmin());
     }
 
